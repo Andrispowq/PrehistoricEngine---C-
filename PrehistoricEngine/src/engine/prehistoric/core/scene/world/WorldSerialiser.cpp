@@ -5,6 +5,7 @@
 #include "prehistoric/core/node/component/renderer/RendererComponent.h"
 #include "prehistoric/core/node/component/light/Light.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
+#include "prehistoric/core/node/component/physics/WorldComponents.h"
 #include "prehistoric/core/node/GameObject.h"
 
 #include "prehistoric/application/Application.h"
@@ -297,6 +298,13 @@ namespace Prehistoric {
                             comp_json["range"] = lightComp->getRadius();
                             comp_json["illuminate"] = lightComp->illuminates();
                             comp_json["cast_shadows"] = lightComp->castShadows();
+                        } else if (comp->getComponentType() == ComponentType::BoxCollider) {
+                            const auto* box = static_cast<const BoxCollider*>(comp);
+                            const auto& h = box->halfExtent;
+                            comp_json = {{"type", BoxCollider::Name}, {"dynamic", box->dynamic},
+                                         {"half_extent", {h.x, h.y, h.z}}};
+                        } else if (comp->getComponentType() == ComponentType::PlayerSpawn) {
+                            comp_json = {{"type", PlayerSpawn::Name}};
                         } else if (comp->getComponentType() == ComponentType::VolumetricSphereComponent) {
                             const auto *sphere = static_cast<const VolumetricSphereComponent *>(comp);
                             const auto &tint = sphere->getTint();

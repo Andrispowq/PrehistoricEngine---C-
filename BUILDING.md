@@ -9,6 +9,33 @@ If you wish to use the engine, follow these steps:
 - If you've followed the steps, built the project with Visual Studio, but the app won't launch (it will most likely say "The application was unable to start correctly (0xc00007b). Click OK to close the application"), you must follow these steps:
   - Navigate to the repository's root folder (PrehistoricEngine---C-), and go under `PrehistoricEngine/Dependencies/redist` and run the file called `oalinst.exe`, which will install the OpenAL 1.1 SDK, as the engine depends on the SDK being installed
 
+## FPS Game
+
+The game uses the [shared build graph](premake5.lua) and its own [settings](FPSGame/res/config/settings.json). First configuration fetches [Jolt 5.7.0](https://github.com/jrouwe/JoltPhysics/tree/v5.7.0) into the ignored build directory and verifies the archive SHA-256. For Visual Studio generation, Premake invokes CMake to acquire it. For an offline build, extract the pinned revision's Jolt folder and license under `build/JoltPhysics-<commit>/` using [the full commit ID](scripts/jolt-revision.txt).
+
+From an x64 Visual Studio developer PowerShell at the repository root, run
+
+```powershell
+.\vendor\premake\bin\premake5.exe cmake
+cmake --preset debug
+cmake --build --preset debug --parallel 4
+Push-Location FPSGame
+..\build\debug\bin\FPSGame.exe
+Pop-Location
+```
+
+Select Play and a map. See [controls and design](FPSGame/docs/GAME_DESIGN.md) and the [game backlog](FPSGame/docs/BACKLOG.md). In PrehistoricEditor, open a game world from `FPSGame/res/world`, select **Play movement** and press Escape to return to editing.
+
+The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, reload, map switching and JSON round trips. FPSEditorSmoke checks preview camera and transform restoration. To exercise the other backend, switch the active API in the game settings.
+
+```powershell
+cmake --build --preset debug --parallel 4 --target FPSGameSmoke FPSEditorSmoke
+Push-Location FPSGame
+..\build\debug\bin\FPSGameSmoke.exe
+..\build\debug\bin\FPSEditorSmoke.exe
+Pop-Location
+```
+
 ## CLion / CMake (macOS build investigation)
 
 Install a native Premake 5, CMake (3.21+ for the v3 presets), Ninja, and the Apple
@@ -24,7 +51,7 @@ cmake --build --preset debug --parallel 4
 ```
 
 `premake5 cmake` generates the root `CMakeLists.txt` from the existing Premake
-projects. It exports all seven main targets, includes, configuration-specific defines,
+projects. It exports the application and library targets, includes, configuration-specific defines,
 static-library link dependencies, and the engine precompiled header. GLFW also
 gets its Cocoa sources/frameworks on macOS. Debug, Release, and Distribution
 presets are supplied. CMake uses the compiler default architecture unless explicitly selected; use the
@@ -34,8 +61,8 @@ under Rosetta. The old workspace's x64 setting is not forced by the exporter.
 In CLion, open the root `CMakeLists.txt` **as a project**, then select the Debug
 preset/profile and allow CMake to reload. If this folder is already open as a
 plain source directory, reopen it through that CMake file. The run working
-directory should be `$PROJECT_DIR$/Prehistoric` or
-`$PROJECT_DIR$/PrehistoricEditor`, respectively, because resource paths are relative.
+directory should be `$PROJECT_DIR$/Prehistoric`,
+`$PROJECT_DIR$/PrehistoricEditor` or `$PROJECT_DIR$/FPSGame`, because resource paths are relative.
 
 The exporter is deliberately repository-specific: source membership and links
 use the Debug configuration (currently identical across configurations), and

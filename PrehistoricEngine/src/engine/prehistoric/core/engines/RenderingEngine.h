@@ -36,7 +36,8 @@ namespace Prehistoric
 		virtual void Update(float delta) override;
 		void Render();
 
-		void ChangeCamera(std::unique_ptr<Camera> camera);
+		void SetDefaultShortcuts(bool enabled) { defaultShortcuts = enabled; }
+		std::unique_ptr<Camera> ChangeCamera(std::unique_ptr<Camera> camera);
 		void AddCameraComponent(CameraComponent* component);
 
 		inline Window* getWindow() const { return window.get(); }
@@ -60,6 +61,7 @@ namespace Prehistoric
 		std::vector<CameraComponent*> cameraComponents;
 		Camera* primaryCamera = nullptr;
 
+		bool defaultShortcuts = true;
 		static Statistics statistics;
 	};
 };

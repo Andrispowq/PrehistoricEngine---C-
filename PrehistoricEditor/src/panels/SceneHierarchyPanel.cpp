@@ -10,6 +10,7 @@
 #include "prehistoric/core/node/component/renderer/RendererComponent.h"
 #include "prehistoric/core/node/component/light/Light.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
+#include "prehistoric/core/node/component/physics/WorldComponents.h"
 #include "prehistoric/application/Application.h"
 
 
@@ -361,6 +362,12 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
         ImGui::OpenPopup("AddComponent");
 
     if (ImGui::BeginPopup("AddComponent")) {
+        using Prehistoric::BoxCollider;
+        using Prehistoric::PlayerSpawn;
+        if (ImGui::MenuItem("Box Collider", nullptr, false, !object->HasComponent<BoxCollider>()))
+            object->AddComponent(BoxCollider::Name, new BoxCollider());
+        if (ImGui::MenuItem("Player Spawn", nullptr, false, !object->HasComponent<PlayerSpawn>()))
+            object->AddComponent(PlayerSpawn::Name, new PlayerSpawn());
         using Prehistoric::VolumetricSphereComponent;
         if (ImGui::MenuItem("Volumetric Sphere", nullptr, false, !object->HasComponent<VolumetricSphereComponent>())) {
             object->AddComponent(VolumetricSphereComponent::Name, new VolumetricSphereComponent());
@@ -516,6 +523,18 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
             ImGui::InputFloat("Radius", &radius, 10.0f, 200.0f);
             light->setRadius({radius});
         }
+    });
+
+    DrawComponent<Prehistoric::BoxCollider>("Box Collider", object, [](Prehistoric::Component* component)
+    {
+        auto* box = static_cast<Prehistoric::BoxCollider*>(component);
+        ImGui::DragFloat3("Local half extents", &box->halfExtent.x, 0.01f, 0.01f, 1000.0f, "%.2f",
+                          ImGuiSliderFlags_AlwaysClamp);
+        ImGui::Checkbox("Dynamic", &box->dynamic);
+    });
+    DrawComponent<Prehistoric::PlayerSpawn>("Player Spawn", object, [](Prehistoric::Component*)
+    {
+        ImGui::TextWrapped("Position sets the feet. Y rotation sets the starting view.");
     });
 
     DrawComponent<Prehistoric::VolumetricSphereComponent>("Volumetric Sphere", object,

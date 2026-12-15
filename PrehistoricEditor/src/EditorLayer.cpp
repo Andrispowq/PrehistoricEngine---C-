@@ -1,4 +1,6 @@
 #include "EditorLayer.h"
+#include "prehistoric/core/node/movement/ScriptableCamera.h"
+#include "prehistoric/core/node/component/physics/WorldComponents.h"
 
 #include "prehistoric/application/Application.h"
 #include "platform/opengl/rendering/GLRenderer.h"
@@ -22,12 +24,94 @@ void EditorLayer::OnAttach() {
 }
 
 void EditorLayer::OnDetach() {
+    if (preview) EndPreview();
+}
+
+void EditorLayer::BeginPreview()
+{
+    using namespace Prehistoric;
+    auto& rendering = *Application::Get().getEngineLayer()->getRenderingEngine();
+    try
+    {
+        auto controller = std::make_unique<FirstPersonControl>(*root);
+        auto camera = std::make_unique<ScriptableCamera>(controller->World().Eye(), 80.0f);
+        savedTransforms.clear();
+        for (auto* object : root->getAllChildren())
+        {
+            auto* box = object->GetComponent<BoxCollider>();
+            if (box && box->dynamic) savedTransforms.emplace_back(object, object->getWorldTransform());
+        }
+        preview = std::move(controller);
+        authorCamera = rendering.ChangeCamera(std::move(camera));
+        rendering.SetDefaultShortcuts(false);
+        rendering.getRenderer()->SetSelection(nullptr, std::nullopt);
+        rendering.getRenderer()->ResetTemporalHistory();
+        FirstPersonControl::Capture(rendering, true);
+        lastUpdate = std::chrono::steady_clock::now();
+        previewError.clear();
+    }
+    catch (const std::exception& error)
+    {
+        previewError = error.what();
+    }
+}
+
+void EditorLayer::EndPreview()
+{
+    using namespace Prehistoric;
+    auto& rendering = *Application::Get().getEngineLayer()->getRenderingEngine();
+    FirstPersonControl::Capture(rendering, false);
+    preview.reset();
+    for (auto& [object, transform] : savedTransforms) object->getWorldTransform() = transform;
+    savedTransforms.clear();
+    rendering.ChangeCamera(std::move(authorCamera));
+    rendering.SetDefaultShortcuts(true);
+    rendering.getRenderer()->ResetTemporalHistory();
 }
 
 void EditorLayer::Update(float delta) {
+    if (startPreview)
+    {
+        startPreview = false;
+        BeginPreview();
+    }
+    if (!preview) return;
+    auto& rendering = *Prehistoric::Application::Get().getEngineLayer()->getRenderingEngine();
+    if (InputInstance.IsKeyPushed(PR_KEY_ESCAPE) || !preview->Focused(rendering))
+    {
+        EndPreview();
+        return;
+    }
+    auto now = std::chrono::steady_clock::now();
+    const float elapsed = std::chrono::duration<float>(now - lastUpdate).count();
+    lastUpdate = now;
+    preview->Update(rendering, std::min(elapsed, 0.1f), 0.002f);
+}
+
+void EditorLayer::DrawPreview()
+{
+    auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->Pos);
+    ImGui::SetNextWindowSize(viewport->Size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::Begin("Movement preview", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    auto& app = Prehistoric::Application::Get();
+    auto* renderer = app.getEngineLayer()->getRenderingEngine()->getRenderer();
+    auto size = ImGui::GetContentRegionAvail();
+    if (size.x > 0 && size.y > 0)
+    {
+        renderer->getCamera()->SetProjection(80.0f, size.x, size.y);
+        if (auto* output = renderer->getOutputTexture()) app.getImGuiLayer()->DrawImage(output, size.x, size.y);
+    }
+    ImGui::GetForegroundDrawList()->AddText({viewport->Pos.x + 18, viewport->Pos.y + 18},
+                                             IM_COL32_WHITE, "Movement preview    [Esc] Stop");
+    ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void EditorLayer::ImGUIRender() {
+    if (preview) return DrawPreview();
     static bool dockspaceOpen = true;
     static bool opt_fullscreen_persistant = true;
     bool opt_fullscreen = opt_fullscreen_persistant;
@@ -138,6 +222,8 @@ void EditorLayer::ImGUIRender() {
             ImGui::EndMenu();
         }
 
+        if (ImGui::MenuItem("Play movement")) startPreview = true;
+        if (!previewError.empty()) ImGui::TextColored({1, 0.6f, 0.3f, 1}, "%s", previewError.c_str());
         ImGui::EndMenuBar();
     }
 
@@ -480,6 +566,7 @@ void EditorLayer::DrawEditorInteraction() {
 }
 
 void EditorLayer::OnEvent(Prehistoric::Event &e) {
+    if (preview) return;
     if (e.getCategoryFlags() & (Prehistoric::EventCategoryKeyboard | Prehistoric::EventCategoryJoystick |
                                 Prehistoric::EventCategoryMouseButton)) {
         Prehistoric::Vector2f start = viewportStart;

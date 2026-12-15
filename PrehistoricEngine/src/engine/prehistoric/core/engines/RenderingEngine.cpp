@@ -82,7 +82,7 @@ namespace Prehistoric
 		__FrameworkConfig.windowWidth = window->getWidth();
 		__FrameworkConfig.windowHeight = window->getHeight();
 
-		if (InputInstance.IsKeyPushed(PR_KEY_ESCAPE))
+		if (defaultShortcuts && InputInstance.IsKeyPushed(PR_KEY_ESCAPE))
 		{
 			window->setClosed(true);
 		}
@@ -92,7 +92,7 @@ namespace Prehistoric
 			window->SetFullscreen(!window->IsFullscreen());
 		}
 
-		if (InputInstance.IsKeyPushed(PR_KEY_E))
+		if (defaultShortcuts && InputInstance.IsKeyPushed(PR_KEY_E))
 		{
 			renderer->setWireframeMode(!renderer->isWireframeMode());
 		}
@@ -111,7 +111,7 @@ namespace Prehistoric
 
 		cameraComponents.clear();
 
-		if (InputInstance.IsKeyPushed(PR_KEY_K))
+		if (defaultShortcuts && InputInstance.IsKeyPushed(PR_KEY_K))
 		{
 			renderer->ToggleBloom();
 		}
@@ -122,10 +122,11 @@ namespace Prehistoric
 		renderer->Render();
 	}
 
-	void RenderingEngine::ChangeCamera(std::unique_ptr<Camera> camera)
+	std::unique_ptr<Camera> RenderingEngine::ChangeCamera(std::unique_ptr<Camera> camera)
 	{
-		defaultCamera = std::move(camera);
+		defaultCamera.swap(camera);
 		ChangePrimaryCamera(defaultCamera.get());
+		return camera;
 	}
 
 	void RenderingEngine::AddCameraComponent(CameraComponent* component)

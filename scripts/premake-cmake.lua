@@ -41,6 +41,7 @@ newaction {
             emit('list(APPEND CMAKE_BUILD_RPATH "${PREHISTORIC_VULKAN_LIBRARY_DIR}")')
         end
 
+        emit('include(scripts/jolt.cmake)')
         local function usesCustomBuild(prj)
             return (os.host() == "macosx" and prj.name == "OpenAL") or prj.name == "EngineResources"
         end
@@ -112,14 +113,24 @@ newaction {
                     end
                     emit(')')
                 end
-                if prj.name == "Prehistoric" or prj.name == "PrehistoricEditor" then
+                if prj.name == "Prehistoric" or prj.name == "PrehistoricEditor" or prj.name == "FPSGame" then
                     emit('set_property(TARGET ' .. prj.name .. ' PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/' .. prj.name .. '")')
                 end
             end
         end
+        emit('if(MSVC)')
+        emit('  target_compile_options(FPSGame PRIVATE /EHsc)')
+        emit('  target_compile_options(PrehistoricEditor PRIVATE /EHsc)')
+        emit('  target_compile_options(PrehistoricEngine PRIVATE /EHsc)')
+        emit('endif()')
+        emit('if(WIN32)')
+        emit('  include(scripts/mono-runtime.cmake)')
+        emit('endif()')
         emit('add_subdirectory(scripts/resources)')
+        emit('add_dependencies(FPSGame EngineResources)')
         emit('add_dependencies(Prehistoric EngineResources)')
         emit('add_dependencies(PrehistoricEditor EngineResources)')
+        emit('include(scripts/fps-smoke.cmake)')
         emit('include(scripts/vulkan-compute-smoke.cmake)')
         emit('message(STATUS "Generated build graph; see docs/MACOS_PORT.md for platform support")')
         out:close()

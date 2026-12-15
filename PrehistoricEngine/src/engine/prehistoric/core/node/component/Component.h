@@ -15,7 +15,9 @@ namespace Prehistoric {
         PhysicsComponent,
         ScriptComponent,
         CameraComponent,
-        VolumetricSphereComponent
+        VolumetricSphereComponent,
+        BoxCollider,
+        PlayerSpawn
     };
 
     class Component {

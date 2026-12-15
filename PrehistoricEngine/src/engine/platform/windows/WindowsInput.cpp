@@ -58,7 +58,7 @@ namespace Prehistoric
 		auto buttonsHolding = InputInstance.getButtonsHolding();
 
 		int code = (int)event.getMouseButton();
-		if (code == 2)
+		if (code == 2 && glfwGetInputMode((GLFWwindow*)event.getHandle(), GLFW_CURSOR) != GLFW_CURSOR_DISABLED)
 		{
 			InputInstance.setLockedCursorPosition(InputInstance.getCursorPosition());
 			glfwSetInputMode((GLFWwindow*)event.getHandle(), GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
@@ -85,7 +85,7 @@ namespace Prehistoric
 		auto buttonsHolding = InputInstance.getButtonsHolding();
 
 		int code = (int)event.getMouseButton();
-		if (code == 2)
+		if (code == 2 && glfwGetInputMode((GLFWwindow*)event.getHandle(), GLFW_CURSOR) != GLFW_CURSOR_DISABLED)
 		{
 			glfwSetInputMode((GLFWwindow*)event.getHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 		}

@@ -1,0 +1,204 @@
+{
+  "name": "Courtyard",
+  "sky_schema": 1,
+  "environment_map": "sample://textures/environmentMaps/cape_hill_2k.hdr",
+  "initial_camera": {
+    "position": [
+      0,
+      1.7,
+      31.5
+    ],
+    "forward": [
+      0,
+      0,
+      1
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "bloom": false
+  },
+  "directories": {
+    "models": "",
+    "textures": ""
+  },
+  "models": [
+    {
+      "name": "Block",
+      "directory": "engine://models/cube.obj",
+      "front-face": 2
+    }
+  ],
+  "textures": [],
+  "world_objects": [],
+  "materials": [
+    {
+      "name": "Floor",
+      "contents": [
+        {
+          "name": "colour",
+          "type": "vec3",
+          "value": [
+            0.28,
+            0.31,
+            0.33
+          ]
+        },
+        {
+          "name": "mrot",
+          "type": "vec4",
+          "value": [
+            0,
+            0.68,
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Concrete",
+      "contents": [
+        {
+          "name": "colour",
+          "type": "vec3",
+          "value": [
+            0.76,
+            0.7,
+            0.58
+          ]
+        },
+        {
+          "name": "mrot",
+          "type": "vec4",
+          "value": [
+            0,
+            0.68,
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Accent",
+      "contents": [
+        {
+          "name": "colour",
+          "type": "vec3",
+          "value": [
+            0.08,
+            0.44,
+            0.55
+          ]
+        },
+        {
+          "name": "mrot",
+          "type": "vec4",
+          "value": [
+            0,
+            0.68,
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Metal",
+      "contents": [
+        {
+          "name": "colour",
+          "type": "vec3",
+          "value": [
+            0.1,
+            0.14,
+            0.19
+          ]
+        },
+        {
+          "name": "mrot",
+          "type": "vec4",
+          "value": [
+            0,
+            0.68,
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Signal",
+      "contents": [
+        {
+          "name": "colour",
+          "type": "vec3",
+          "value": [
+            1,
+            0.055,
+            0.025
+          ]
+        },
+        {
+          "name": "mrot",
+          "type": "vec4",
+          "value": [
+            0,
+            0.68,
+            1,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "root": {"children": [
+    {"name": "Entry", "transform": {"position": [0, 0.04, 31.5], "scaling": [1, 1, 1]}, "components": [{"type": "PlayerSpawn"}]},
+    {"name": "Foundation", "transform": {"position": [0, -0.5, 0], "scaling": [45, 0.5, 37.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Floor"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "West wall", "transform": {"position": [-45, 3, 0], "scaling": [0.4, 3, 37.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "West gate", "transform": {"position": [0, 3, -37.5], "scaling": [45, 3, 0.4]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "West stripe", "transform": {"position": [-44.58, 1.5, 0], "scaling": [0.02, 0.22, 37.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "West crate", "transform": {"position": [-4, 1, 23.5], "scaling": [1, 1, 1]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "West loose block", "transform": {"position": [-4, 3, 23.5], "scaling": [0.5, 0.5, 0.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": true}]},
+    {"name": "Target West", "transform": {"position": [-8, 1.4, 15.5], "scaling": [0.65, 0.65, 0.12]}, "components": [{"type": "Renderer", "model": "Block", "material": "Signal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "East wall", "transform": {"position": [45, 3, 0], "scaling": [0.4, 3, 37.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "East gate", "transform": {"position": [0, 3, 37.5], "scaling": [45, 3, 0.4]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "East stripe", "transform": {"position": [44.58, 1.5, 0], "scaling": [0.02, 0.22, 37.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "East crate", "transform": {"position": [4, 1, 23.5], "scaling": [1, 1, 1]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "East loose block", "transform": {"position": [4, 3, 23.5], "scaling": [0.5, 0.5, 0.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": true}]},
+    {"name": "Target East", "transform": {"position": [8, 1.4, 15.5], "scaling": [0.65, 0.65, 0.12]}, "components": [{"type": "Renderer", "model": "Block", "material": "Signal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Target center", "transform": {"position": [0, 1.65, 19.5], "scaling": [0.6, 0.6, 0.1]}, "components": [{"type": "Renderer", "model": "Block", "material": "Signal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Pool", "transform": {"position": [0, 0.22, 0], "scaling": [5, 0.22, 5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Fountain", "transform": {"position": [0, 1.55, 0], "scaling": [1.3, 1.55, 1.3]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House -30 -21", "transform": {"position": [-30, 4, -21], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning -30 -21", "transform": {"position": [-30, 3, -13], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door -30 -21", "transform": {"position": [-30, 1.35, -13.95], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House -30 6", "transform": {"position": [-30, 4, 6], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning -30 6", "transform": {"position": [-30, 3, 14], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door -30 6", "transform": {"position": [-30, 1.35, 13.05], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House -14 -21", "transform": {"position": [-14, 4, -21], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning -14 -21", "transform": {"position": [-14, 3, -13], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door -14 -21", "transform": {"position": [-14, 1.35, -13.95], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House -14 6", "transform": {"position": [-14, 4, 6], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning -14 6", "transform": {"position": [-14, 3, 14], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door -14 6", "transform": {"position": [-14, 1.35, 13.05], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House 14 -21", "transform": {"position": [14, 4, -21], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning 14 -21", "transform": {"position": [14, 3, -13], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door 14 -21", "transform": {"position": [14, 1.35, -13.95], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House 14 6", "transform": {"position": [14, 4, 6], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning 14 6", "transform": {"position": [14, 3, 14], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door 14 6", "transform": {"position": [14, 1.35, 13.05], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House 30 -21", "transform": {"position": [30, 4, -21], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning 30 -21", "transform": {"position": [30, 3, -13], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door 30 -21", "transform": {"position": [30, 1.35, -13.95], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "House 30 6", "transform": {"position": [30, 4, 6], "scaling": [5, 4, 7]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Awning 30 6", "transform": {"position": [30, 3, 14], "scaling": [5, 0.18, 1.5]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Door 30 6", "transform": {"position": [30, 1.35, 13.05], "scaling": [0.85, 1.35, 0.05]}, "components": [{"type": "Renderer", "model": "Block", "material": "Metal"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Arch -6", "transform": {"position": [-6, 3, -15], "scaling": [0.6, 3, 0.6]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Arch 6", "transform": {"position": [6, 3, -15], "scaling": [0.6, 3, 0.6]}, "components": [{"type": "Renderer", "model": "Block", "material": "Concrete"}, {"type": "BoxCollider", "dynamic": false}]},
+    {"name": "Lintel", "transform": {"position": [0, 6, -15], "scaling": [6.6, 0.6, 0.6]}, "components": [{"type": "Renderer", "model": "Block", "material": "Accent"}, {"type": "BoxCollider", "dynamic": false}]}
+  ]}
+}

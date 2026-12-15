@@ -5,6 +5,7 @@
 
 #include "prehistoric/application/Application.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
+#include "prehistoric/core/node/component/physics/WorldComponents.h"
 
 #include <filesystem>
 #include <set>
@@ -727,6 +728,14 @@ namespace Prehistoric {
                                                      component.value("illuminate", true),
                                                      component.value("cast_shadows", false));
                             object->AddComponent(LIGHT_COMPONENT, light);
+                        } else if (type == BoxCollider::Name) {
+                            auto box = std::make_unique<BoxCollider>();
+                            if (component.contains("half_extent"))
+                                box->halfExtent = ReadWorldVector(component.at("half_extent"));
+                            box->dynamic = component.value("dynamic", false);
+                            object->AddComponent(BoxCollider::Name, box.release());
+                        } else if (type == PlayerSpawn::Name) {
+                            object->AddComponent(PlayerSpawn::Name, new PlayerSpawn());
                         } else if (type == VolumetricSphereComponent::Name) {
                             auto *sphere = new VolumetricSphereComponent();
                             sphere->setRadius(component.value("radius", sphere->getRadius()));

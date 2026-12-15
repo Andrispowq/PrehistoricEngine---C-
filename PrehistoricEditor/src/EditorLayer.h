@@ -6,6 +6,8 @@
 #include "Prehistoric/core/scene/Scene.h"
 
 #include "panels/SceneHierarchyPanel.h"
+#include "prehistoric/core/node/movement/FirstPersonControl.h"
+#include <chrono>
 #include <cstdint>
 
 namespace Prehistoric {
@@ -38,6 +40,7 @@ protected:
     void QuitButton();
 
 private:
+    friend class PreviewSmoke;
     void DrawRenderSettings(Prehistoric::Renderer &renderer);
 
     void DrawAntialiasingSettings(Prehistoric::Renderer &renderer);
@@ -54,6 +57,16 @@ private:
 
     void DrawEditorInteraction();
 
+    void BeginPreview();
+    void EndPreview();
+    void DrawPreview();
+
+    std::unique_ptr<Prehistoric::FirstPersonControl> preview;
+    std::unique_ptr<Prehistoric::Camera> authorCamera;
+    std::vector<std::pair<Prehistoric::GameObject*, Prehistoric::Transform>> savedTransforms;
+    std::chrono::steady_clock::time_point lastUpdate;
+    std::string previewError;
+    bool startPreview = false;
 
     std::uint32_t statsDockId = 0;
     std::unique_ptr<SceneHierarchyPanel> scenePanel;

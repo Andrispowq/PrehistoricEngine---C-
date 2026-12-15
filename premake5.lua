@@ -43,7 +43,29 @@ IncludeDir["tinygltf"] = "%{wks.location}/PrehistoricEngine/Dependencies/include
 IncludeDir["nlohmann_json"] = "%{wks.location}/PrehistoricEngine/Dependencies/include/nlohmann_json"
 IncludeDir["Mono"] = "%{wks.location}/PrehistoricEngine/Dependencies/include/Mono"
 
+local jolt = "build/JoltPhysics-" .. assert(io.readfile("scripts/jolt-revision.txt")):match("%x+")
 group "Dependencies"
+    if _ACTION ~= "cmake" then
+        if not os.isfile(jolt .. "/Jolt/Jolt.h") then
+            os.execute("cmake -P scripts/jolt.cmake")
+            assert(os.isfile(jolt .. "/Jolt/Jolt.h"), "Missing Jolt sources")
+        end
+        project "Jolt"
+            location "build/Jolt"
+            kind "StaticLib"
+            language "C++"
+            cppdialect "C++17"
+            staticruntime "off"
+            files { jolt .. "/Jolt/**.cpp" }
+            includedirs { jolt }
+            filter "configurations:Debug"
+                runtime "Debug"
+                symbols "on"
+            filter "configurations:not Debug"
+                runtime "Release"
+                optimize "on"
+            filter {}
+    end
     include "PrehistoricEngine/vendor/GLFW"
     include "PrehistoricEngine/vendor/GLAD"
     include "PrehistoricEngine/vendor/ImGUI"
@@ -60,6 +82,8 @@ project "PrehistoricEngine"
     targetdir ("bin/" .. outputdir .. "/%{prj.name}")
     objdir ("bin-int/" .. outputdir .. "/%{prj.name}")
 
+    if _ACTION ~= "cmake" then includedirs { jolt } end
+    links { "Jolt" }
     pchheader "Includes.hpp"
     pchsource "%{prj.location}/src/engine/Includes.cpp"
 
@@ -232,8 +256,9 @@ project "PrehistoricEditor"
         runtime "Release"
         optimize "on"
     
-project "Prehistoric"
-    location "Prehistoric"
+local function gameProject(app)
+    project(app)
+    location(app)
     kind "ConsoleApp"
     language "C++"
     cppdialect "C++17"
@@ -300,6 +325,12 @@ project "Prehistoric"
         runtime "Release"
         optimize "on"
 
+    filter {}
+end
+
+gameProject("Prehistoric")
+gameProject("FPSGame")
+
 group ""
 -- Compile GLFW's native Cocoa backend when generating on macOS.
 project "GLFW"
@@ -330,7 +361,7 @@ project "EngineResources"
     }
     filter {}
 group ""
-for _, app in ipairs({ "Prehistoric", "PrehistoricEditor" }) do
+for _, app in ipairs({ "Prehistoric", "PrehistoricEditor", "FPSGame" }) do
     project(app)
     dependson { "EngineResources" }
     debugdir ("%{wks.location}/" .. app)
