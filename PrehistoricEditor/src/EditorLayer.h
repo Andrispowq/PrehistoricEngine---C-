@@ -67,6 +67,7 @@ private:
     std::chrono::steady_clock::time_point lastUpdate;
     std::string previewError;
     bool startPreview = false;
+    bool showPhysics = false;
 
     std::uint32_t statsDockId = 0;
     std::unique_ptr<SceneHierarchyPanel> scenePanel;

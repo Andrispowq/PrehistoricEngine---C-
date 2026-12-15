@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 
@@ -69,7 +70,7 @@ namespace Prehistoric
 
         JPH::RefConst<JPH::Shape> Capsule(float height)
         {
-            constexpr float radius = 0.32f;
+            constexpr float radius = CharacterWorld::Radius;
             return new JPH::RotatedTranslatedShape(JPH::Vec3(0, height / 2, 0), JPH::Quat::sIdentity(),
                                                     new JPH::CapsuleShape(height / 2 - radius, radius));
         }
@@ -83,11 +84,15 @@ namespace Prehistoric
         JPH::ObjectLayerPairFilterTable pairs{2};
         std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broadFilter;
         JPH::PhysicsSystem system;
-        JPH::RefConst<JPH::Shape> standing = Capsule(1.8f), low = Capsule(1.15f);
+        JPH::RefConst<JPH::Shape> standing = Capsule(Height), low = Capsule(LowHeight);
         JPH::Ref<JPH::CharacterVirtual> character;
         std::vector<std::pair<JPH::BodyID, GameObject*>> moving;
         float yaw = 0;
-        float eye = 1.65f;
+        MovementSettings tuning;
+        JPH::CharacterVirtual::ExtendedUpdateSettings traversal;
+        float eye = Height - 0.15f;
+        float stepOffset = 0;
+        Vector3f measuredVelocity{};
         bool crouched = false;
 
         explicit Simulation(GameObject& root)
@@ -109,33 +114,52 @@ namespace Prehistoric
                     if (spawn) throw std::runtime_error("Multiple player spawns");
                     spawn = object;
                 }
-                if (auto* box = object->GetComponent<BoxCollider>()) AddBox(*object, *box);
+                if (auto* body = object->GetComponent<BodyCollider>()) AddBody(*object, *body);
             }
             if (!spawn) throw std::runtime_error("Missing player spawn");
             system.OptimizeBroadPhase();
             const auto& transform = spawn->getWorldTransform();
             yaw = JPH::DegreesToRadians(transform.getRotation().y);
+            tuning = spawn->GetComponent<PlayerSpawn>()->movement;
+            traversal.mWalkStairsStepUp = JPH::Vec3(0, tuning.stepHeight, 0);
+            traversal.mStickToFloorStepDown = JPH::Vec3(0, -tuning.stepHeight, 0);
             JPH::CharacterVirtualSettings settings;
             settings.mShape = standing;
-            settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -0.32f);
-            settings.mMaxSlopeAngle = JPH::DegreesToRadians(45.0f);
+            settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -Radius);
+            settings.mMaxSlopeAngle = JPH::DegreesToRadians(tuning.slope);
             character = new JPH::CharacterVirtual(&settings, ToJolt(transform.getPosition()),
                                                    JPH::Quat::sIdentity(), &system);
         }
 
-        void AddBox(GameObject& object, const BoxCollider& box)
+        void AddBody(GameObject& object, const BodyCollider& collider)
         {
             const auto& transform = object.getWorldTransform();
-            auto size = ToJolt(transform.getScaling()).Abs() * ToJolt(box.halfExtent);
-            if (!(size.ReduceMin() >= 0.001f) || !std::isfinite(size.ReduceMax()))
-                throw std::runtime_error("Invalid collider size on " + object.getName());
-            JPH::BodyCreationSettings body(new JPH::BoxShape(size, 0), ToJolt(transform.getPosition()),
-                BodyRotation(transform.getRotation()), box.dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
-                box.dynamic ? movingLayer : fixedLayer);
+            const auto scale = transform.getScaling();
+            const auto size = ToJolt(scale).Abs() * ToJolt(collider.halfExtent);
+            const float radius = collider.WorldRadius(scale);
+            const float smallest = collider.sphere ? radius : size.ReduceMin();
+            const float largest = collider.sphere ? radius : size.ReduceMax();
+            if (!(smallest >= 0.001f && largest <= 10000 && collider.mass >= 0.01f && collider.mass <= 10000 &&
+                  collider.friction >= 0 && collider.friction <= 2 && collider.restitution >= 0 && collider.restitution <= 1))
+                throw std::runtime_error("Invalid collider dimensions or material on " + object.getName());
+
+            JPH::RefConst<JPH::Shape> shape;
+            if (collider.sphere) shape = new JPH::SphereShape(radius);
+            else shape = new JPH::BoxShape(size, 0);
+            JPH::BodyCreationSettings body(shape, ToJolt(transform.getPosition()), BodyRotation(transform.getRotation()),
+                collider.dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
+                collider.dynamic ? movingLayer : fixedLayer);
+            body.mFriction = collider.friction;
+            body.mRestitution = collider.restitution;
+            if (collider.dynamic)
+            {
+                body.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+                body.mMassPropertiesOverride.mMass = collider.mass;
+            }
             auto id = system.GetBodyInterface().CreateAndAddBody(body,
-                box.dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+                collider.dynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
             if (id.IsInvalid()) throw std::runtime_error("Physics body capacity exceeded");
-            if (box.dynamic) moving.emplace_back(id, &object);
+            if (collider.dynamic) moving.emplace_back(id, &object);
         }
     };
 
@@ -149,13 +173,23 @@ namespace Prehistoric
 
     Vector3f CharacterWorld::Eye() const
     {
-        return FromJolt(simulation->character->GetPosition()) + Vector3f(0, simulation->eye, 0);
+        return Feet() + Vector3f(0, simulation->eye + simulation->stepOffset, 0);
     }
+
+    Vector3f CharacterWorld::Feet() const { return FromJolt(simulation->character->GetPosition()); }
+    Vector3f CharacterWorld::Velocity() const { return simulation->measuredVelocity; }
+    bool CharacterWorld::Grounded() const
+    {
+        return simulation->character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+    }
+    bool CharacterWorld::Crouched() const { return simulation->crouched; }
+    const MovementSettings& CharacterWorld::Tuning() const { return simulation->tuning; }
 
     float CharacterWorld::SpawnYaw() const { return simulation->yaw; }
 
     void CharacterWorld::Step(float seconds, const Vector3f& desiredVelocity, bool jump, bool crouch)
     {
+        if (!(seconds > 0)) return;
         auto& world = *simulation;
         auto& player = *world.character;
         auto broad = world.system.GetDefaultBroadPhaseLayerFilter(movingLayer);
@@ -163,17 +197,43 @@ namespace Prehistoric
         if (world.crouched != crouch &&
             player.SetShape(crouch ? world.low : world.standing, 0.02f, broad, objects, {}, {}, world.memory))
             world.crouched = crouch;
-        world.eye += ((world.crouched ? 1.0f : 1.65f) - world.eye) * std::min(1.0f, seconds * 18);
+        const auto& settings = world.tuning;
+        const float decay = std::exp(-seconds * settings.smoothing);
+        const float targetEye = (world.crouched ? LowHeight : Height) - 0.15f;
+        world.eye = targetEye + (world.eye - targetEye) * decay;
         const auto gravity = world.system.GetGravity();
         const auto velocity = player.GetLinearVelocity();
-        const bool grounded = player.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+        const bool grounded = Grounded();
         auto horizontal = velocity;
         horizontal.SetY(0);
-        auto change = ToJolt(desiredVelocity) - horizontal;
-        horizontal += change.NormalizedOr(JPH::Vec3::sZero()) * std::min(change.Length(), seconds * (grounded ? 36.0f : 6.0f));
-        float vertical = grounded ? (jump ? 4.8f : 0.0f) : velocity.GetY();
+        auto desired = ToJolt(desiredVelocity);
+        // A low ceiling can keep the capsule crouched after the key is released.
+        if (world.crouched && desired.LengthSq() > settings.crouch * settings.crouch)
+            desired = desired.Normalized() * settings.crouch;
+        // Ground drag applies while coasting. Airborne input steers without braking on release.
+        const bool onFloor = grounded && !jump;
+        if (onFloor && desired.IsNearZero())
+            horizontal *= std::max(0.0f, 1.0f - seconds * settings.friction);
+        if (onFloor || !desired.IsNearZero())
+        {
+            const auto change = desired - horizontal;
+            const float groundRate = horizontal.Dot(change) < 0 ? settings.braking : settings.acceleration;
+            const float rate = onFloor ? groundRate : settings.airControl;
+            horizontal += change.NormalizedOr(JPH::Vec3::sZero()) * std::min(change.Length(), seconds * rate);
+        }
+
+        const auto before = player.GetPosition();
+        if (world.crouched && grounded && horizontal.LengthSq() > settings.crouch * settings.crouch)
+            horizontal = horizontal.Normalized() * settings.crouch;
+        const float vertical = grounded ? (jump ? settings.jump : 0.0f) : velocity.GetY();
         player.SetLinearVelocity(horizontal + JPH::Vec3(0, vertical, 0) + gravity * seconds);
-        player.ExtendedUpdate(seconds, gravity, {}, broad, objects, {}, {}, world.memory);
+        player.ExtendedUpdate(seconds, gravity, world.traversal, broad, objects, {}, {}, world.memory);
+
+        world.measuredVelocity = FromJolt((player.GetPosition() - before) / seconds);
+        // Absorb step changes at the eye only. Keep the physical feet on the floor.
+        if (grounded && Grounded() && !jump)
+            world.stepOffset += before.GetY() - player.GetPosition().GetY();
+        world.stepOffset = std::clamp(world.stepOffset * decay, -settings.stepHeight, settings.stepHeight);
         if (world.system.Update(seconds, 1, &world.memory, &world.jobs) != JPH::EPhysicsUpdateError::None)
             throw std::runtime_error("Physics simulation exceeded contact capacity");
         for (auto& [id, object] : world.moving)

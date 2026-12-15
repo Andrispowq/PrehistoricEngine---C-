@@ -728,14 +728,29 @@ namespace Prehistoric {
                                                      component.value("illuminate", true),
                                                      component.value("cast_shadows", false));
                             object->AddComponent(LIGHT_COMPONENT, light);
-                        } else if (type == BoxCollider::Name) {
-                            auto box = std::make_unique<BoxCollider>();
+                        } else if (type == BodyCollider::Box || type == BodyCollider::Sphere) {
+                            auto body = std::make_unique<BodyCollider>();
+                            body->sphere = type == BodyCollider::Sphere;
                             if (component.contains("half_extent"))
-                                box->halfExtent = ReadWorldVector(component.at("half_extent"));
-                            box->dynamic = component.value("dynamic", false);
-                            object->AddComponent(BoxCollider::Name, box.release());
+                                body->halfExtent = ReadWorldVector(component.at("half_extent"));
+                            body->radius = component.value("radius", body->radius);
+                            body->dynamic = component.value("dynamic", false);
+                            body->mass = component.value("mass", body->mass);
+                            body->friction = component.value("friction", body->friction);
+                            body->restitution = component.value("restitution", body->restitution);
+                            object->AddComponent(BodyCollider::Name, body.release());
                         } else if (type == PlayerSpawn::Name) {
-                            object->AddComponent(PlayerSpawn::Name, new PlayerSpawn());
+                            auto spawn = std::make_unique<PlayerSpawn>();
+                            if (component.contains("movement"))
+                            {
+                                const auto& tuning = component.at("movement");
+                                for (const auto& field : movementFields)
+                                {
+                                    auto& value = spawn->movement.*field.value;
+                                    value = std::clamp(tuning.value(field.key, value), field.minimum, field.maximum);
+                                }
+                            }
+                            object->AddComponent(PlayerSpawn::Name, spawn.release());
                         } else if (type == VolumetricSphereComponent::Name) {
                             auto *sphere = new VolumetricSphereComponent();
                             sphere->setRadius(component.value("radius", sphere->getRadius()));

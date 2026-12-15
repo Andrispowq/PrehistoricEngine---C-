@@ -16,7 +16,7 @@ namespace Prehistoric {
         ScriptComponent,
         CameraComponent,
         VolumetricSphereComponent,
-        BoxCollider,
+        BodyCollider,
         PlayerSpawn
     };
 

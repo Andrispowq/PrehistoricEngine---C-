@@ -6,6 +6,7 @@
 namespace Prehistoric
 {
     class GameObject;
+    struct MovementSettings;
 
     // The scene owns the objects. Destroy the simulation before replacing its scene.
     class CharacterWorld
@@ -16,6 +17,12 @@ namespace Prehistoric
 
         void Step(float seconds, const Vector3f& desiredVelocity, bool jump, bool crouch);
         Vector3f Eye() const;
+        Vector3f Feet() const;
+        Vector3f Velocity() const;
+        bool Grounded() const;
+        bool Crouched() const;
+        const MovementSettings& Tuning() const;
+        static constexpr float Radius = 0.32f, Height = 1.8f, LowHeight = 1.15f;
         float SpawnYaw() const;
 
     private:

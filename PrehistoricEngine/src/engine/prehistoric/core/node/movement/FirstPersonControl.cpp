@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "FirstPersonControl.h"
+#include "prehistoric/core/node/component/physics/WorldComponents.h"
 #include "prehistoric/core/engines/RenderingEngine.h"
 
 #include <GLFW/glfw3.h>
@@ -10,7 +11,7 @@ namespace Prehistoric
 {
     namespace
     {
-        constexpr float step = 1.0f / 120;
+        constexpr double step = 1.0 / 120;
 
         GLFWwindow* Handle(RenderingEngine& rendering)
         {
@@ -47,22 +48,28 @@ namespace Prehistoric
         const Vector3f right(-std::cos(yaw), 0, std::sin(yaw));
         const Vector3f direction = back * std::cos(pitch) + Vector3f(0, std::sin(pitch), 0);
         const bool crouch = InputInstance.IsKeyHeld(PR_KEY_LEFT_CONTROL);
-        const float speed = crouch ? 1.8f : InputInstance.IsKeyHeld(PR_KEY_LEFT_SHIFT) ? 2.6f : 5.5f;
         auto move = back * float(InputInstance.IsKeyHeld(PR_KEY_S) - InputInstance.IsKeyHeld(PR_KEY_W))
                   + right * float(InputInstance.IsKeyHeld(PR_KEY_D) - InputInstance.IsKeyHeld(PR_KEY_A));
-        if (move.length() > 0) move = move.normalise() * speed;
-        jump |= InputInstance.IsKeyPushed(PR_KEY_SPACE);
-        remainder += elapsed;
-        while (remainder >= step)
-        {
-            physics.Step(step, move, jump, crouch);
-            jump = false;
-            remainder -= step;
-        }
+        Advance(elapsed, move, InputInstance.IsKeyHeld(PR_KEY_LEFT_SHIFT), crouch, InputInstance.IsKeyPushed(PR_KEY_SPACE));
 
         auto* camera = rendering.getCamera();
         camera->setPosition(physics.Eye());
         camera->setForward(direction);
         camera->setUp(right.cross(direction));
+    }
+
+    void FirstPersonControl::Advance(float elapsed, Vector3f direction, bool walk, bool crouch, bool pressedJump)
+    {
+        const auto& tuning = physics.Tuning();
+        const float speed = crouch ? tuning.crouch : walk ? tuning.walk : tuning.run;
+        if (direction.length() > 0) direction = direction.normalise() * speed;
+        jump |= pressedJump;
+        remainder += elapsed;
+        while (remainder >= step)
+        {
+            physics.Step(static_cast<float>(step), direction, jump, crouch);
+            jump = false;
+            remainder -= step;
+        }
     }
 }

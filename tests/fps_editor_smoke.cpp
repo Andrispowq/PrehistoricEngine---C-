@@ -15,21 +15,26 @@ public:
         auto* engine = Application::Get().getEngineLayer();
         auto* rendering = engine->getRenderingEngine();
         auto* block = engine->getSceneRoot()->getChild("West loose block");
-        if (!block) throw std::runtime_error("Missing test block");
+        auto* ball = engine->getSceneRoot()->getChild("Ball 2");
+        if (!block || !ball) throw std::runtime_error("Missing physics props");
         if (frames == 3 && !entered)
         {
             entered = true;
+            showPhysics = true;
             camera = rendering->getCamera();
             before = block->getWorldTransform().getPosition();
+            ballBefore = ball->getWorldTransform().getPosition();
             BeginPreview();
             if (!preview || rendering->getCamera() == camera) throw std::runtime_error("Preview failed to start");
             for (int i = 0; i < 120; ++i) preview->World().Step(1.0f / 120, {}, false, false);
-            if (block->getWorldTransform().getPosition() == before) throw std::runtime_error("Block did not move");
+            if (block->getWorldTransform().getPosition() == before || ball->getWorldTransform().getPosition() == ballBefore)
+                throw std::runtime_error("Dynamic props did not move");
         }
         if (frames >= 8 && preview)
         {
             EndPreview();
-            if (rendering->getCamera() != camera || block->getWorldTransform().getPosition() != before)
+            if (rendering->getCamera() != camera || block->getWorldTransform().getPosition() != before ||
+                ball->getWorldTransform().getPosition() != ballBefore)
                 throw std::runtime_error("Preview failed to restore scene");
         }
         if (frames >= 12)
@@ -43,7 +48,7 @@ public:
 
 private:
     Camera* camera = nullptr;
-    Vector3f before;
+    Vector3f before, ballBefore;
     bool entered = false;
     int frames = 0;
 };

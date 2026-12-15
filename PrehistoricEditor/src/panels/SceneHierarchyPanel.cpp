@@ -362,10 +362,18 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
         ImGui::OpenPopup("AddComponent");
 
     if (ImGui::BeginPopup("AddComponent")) {
-        using Prehistoric::BoxCollider;
+        using Prehistoric::BodyCollider;
         using Prehistoric::PlayerSpawn;
-        if (ImGui::MenuItem("Box Collider", nullptr, false, !object->HasComponent<BoxCollider>()))
-            object->AddComponent(BoxCollider::Name, new BoxCollider());
+        for (bool sphere : {false, true})
+        {
+            if (ImGui::MenuItem(sphere ? "Sphere Collider" : "Box Collider", nullptr, false,
+                                !object->HasComponent<BodyCollider>()))
+            {
+                auto* body = new BodyCollider();
+                body->sphere = sphere;
+                object->AddComponent(BodyCollider::Name, body);
+            }
+        }
         if (ImGui::MenuItem("Player Spawn", nullptr, false, !object->HasComponent<PlayerSpawn>()))
             object->AddComponent(PlayerSpawn::Name, new PlayerSpawn());
         using Prehistoric::VolumetricSphereComponent;
@@ -525,16 +533,30 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
         }
     });
 
-    DrawComponent<Prehistoric::BoxCollider>("Box Collider", object, [](Prehistoric::Component* component)
+    DrawComponent<Prehistoric::BodyCollider>("Physics Collider", object, [](Prehistoric::Component* component)
     {
-        auto* box = static_cast<Prehistoric::BoxCollider*>(component);
-        ImGui::DragFloat3("Local half extents", &box->halfExtent.x, 0.01f, 0.01f, 1000.0f, "%.2f",
-                          ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox("Dynamic", &box->dynamic);
+        auto* body = static_cast<Prehistoric::BodyCollider*>(component);
+        constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+        ImGui::Checkbox("Sphere", &body->sphere);
+        if (body->sphere)
+        {
+            ImGui::DragFloat("Local radius", &body->radius, 0.01f, 0.01f, 1000, "%.2f", clamp);
+            ImGui::TextDisabled("Uses the largest scale axis");
+        }
+        else ImGui::DragFloat3("Local half extents", &body->halfExtent.x, 0.01f, 0.01f, 1000, "%.2f", clamp);
+        ImGui::Checkbox("Dynamic", &body->dynamic);
+        if (body->dynamic) ImGui::DragFloat("Mass (kg)", &body->mass, 0.1f, 0.01f, 10000, "%.2f", clamp);
+        ImGui::DragFloat("Friction", &body->friction, 0.01f, 0, 2, "%.2f", clamp);
+        ImGui::SliderFloat("Restitution", &body->restitution, 0, 1, "%.2f", clamp);
     });
-    DrawComponent<Prehistoric::PlayerSpawn>("Player Spawn", object, [](Prehistoric::Component*)
+    DrawComponent<Prehistoric::PlayerSpawn>("Player Spawn", object, [](Prehistoric::Component* component)
     {
         ImGui::TextWrapped("Position sets the feet. Y rotation sets the starting view.");
+        auto& movement = static_cast<Prehistoric::PlayerSpawn*>(component)->movement;
+        for (const auto& field : Prehistoric::movementFields)
+            ImGui::DragFloat(field.label, &(movement.*field.value), 0.05f, field.minimum, field.maximum,
+                             "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::Button("Reset movement")) movement = {};
     });
 
     DrawComponent<Prehistoric::VolumetricSphereComponent>("Volumetric Sphere", object,

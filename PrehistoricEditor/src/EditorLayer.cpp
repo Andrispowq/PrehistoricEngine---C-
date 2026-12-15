@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "prehistoric/core/ImGUI/PhysicsOverlay.h"
 #include "prehistoric/core/node/movement/ScriptableCamera.h"
 #include "prehistoric/core/node/component/physics/WorldComponents.h"
 
@@ -38,8 +39,8 @@ void EditorLayer::BeginPreview()
         savedTransforms.clear();
         for (auto* object : root->getAllChildren())
         {
-            auto* box = object->GetComponent<BoxCollider>();
-            if (box && box->dynamic) savedTransforms.emplace_back(object, object->getWorldTransform());
+            auto* body = object->GetComponent<BodyCollider>();
+            if (body && body->dynamic) savedTransforms.emplace_back(object, object->getWorldTransform());
         }
         preview = std::move(controller);
         authorCamera = rendering.ChangeCamera(std::move(camera));
@@ -82,6 +83,7 @@ void EditorLayer::Update(float delta) {
         EndPreview();
         return;
     }
+    if (InputInstance.IsKeyPushed(PR_KEY_F3)) showPhysics = !showPhysics;
     auto now = std::chrono::steady_clock::now();
     const float elapsed = std::chrono::duration<float>(now - lastUpdate).count();
     lastUpdate = now;
@@ -102,10 +104,13 @@ void EditorLayer::DrawPreview()
     if (size.x > 0 && size.y > 0)
     {
         renderer->getCamera()->SetProjection(80.0f, size.x, size.y);
+        const auto origin = ImGui::GetCursorScreenPos();
         if (auto* output = renderer->getOutputTexture()) app.getImGuiLayer()->DrawImage(output, size.x, size.y);
+        if (showPhysics)
+            Prehistoric::DrawPhysicsOverlay(*root, *renderer->getCamera(), origin, size, &preview->World());
     }
     ImGui::GetForegroundDrawList()->AddText({viewport->Pos.x + 18, viewport->Pos.y + 18},
-                                             IM_COL32_WHITE, "Movement preview    [Esc] Stop");
+                                             IM_COL32_WHITE, "Movement preview    [F3] Physics    [Esc] Stop");
     ImGui::End();
     ImGui::PopStyleVar();
 }
@@ -223,6 +228,7 @@ void EditorLayer::ImGUIRender() {
         }
 
         if (ImGui::MenuItem("Play movement")) startPreview = true;
+        ImGui::MenuItem("Colliders", nullptr, &showPhysics);
         if (!previewError.empty()) ImGui::TextColored({1, 0.6f, 0.3f, 1}, "%s", previewError.c_str());
         ImGui::EndMenuBar();
     }
@@ -262,6 +268,7 @@ void EditorLayer::ImGUIRender() {
         auto *output = renderer->getOutputTexture();
         if (output) {
             ui->DrawImage(output, size.x, size.y);
+            if (showPhysics) Prehistoric::DrawPhysicsOverlay(*root, *camera, pos, size);
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
                 !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
                 const auto mouse = ImGui::GetMousePos();

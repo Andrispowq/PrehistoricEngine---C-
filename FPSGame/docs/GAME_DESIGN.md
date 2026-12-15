@@ -14,6 +14,41 @@ WASD moves on the ground plane. Mouse look uses captured input, adjustable sensi
 
 Left click fires a fictional practice tool. R reloads. Show a crosshair, ammunition, a placeholder first-person model, surface feedback, sound and a flash on the closest visible practice target. No damage model in this milestone.
 
+## 0.2 · Movement and physics
+
+Open **Pause → Settings** to change sensitivity, FOV, VXGI or the physics overlay. Back and Escape return to Pause. Gameplay time stays frozen until Resume. Settings apply to the current session.
+
+Press **F3** during play or movement preview. Blue outlines show static geometry, amber shows dynamic objects, and green shows the spawn capsule. The side view shows the current capsule and eye height. The readout shows foot position and measured velocity along X, Y and Z. Toggle **Colliders** in the editor to see the shapes from the editor camera.
+
+### Foundry route guide
+
+The coordinates below use X and Z in metres. The entry faces decreasing Z. Use the F3 readout to find each route.
+
+| Start (X, Z) | Route | Expected behaviour |
+| --- | --- | --- |
+| -12, 0 | Run toward decreasing Z, then cross the catwalk | Climb fifteen 20 cm steps without jumping. Reach the 3 m deck and descend without bouncing. |
+| 12, 5 | Run up the orange access ramp | Reach the opposite end of the catwalk. |
+| 30, 7 and -30, 7 | Compare the grey and red slopes | Climb the grey incline. The red face exceeds the slope limit and causes sliding. |
+| 10, 22 | Approach the low duct | Hold Ctrl to enter. Release it halfway through. Stay low and slow until clear. |
+| -12, 29.5 | Jump across the raised blocks | Start running before jumping. Land on the first platform, then jump to the next. |
+| -20, 25 | Walk the shorter stair set | Traverse the 10 to 25 cm risers. |
+| 20, 26 | Enter the narrow passage, then turn toward increasing X | Slide around the corner and stop at the 8 cm partition. |
+| 0, 6 | Compare the loose props on either side | The crates have different masses. The spheres have different restitution. |
+
+### Tuning
+
+Select **Entry → Player Spawn** in the editor. Save the world to persist tuning. The game and editor preview read it when starting a session. Existing worlds without a movement section use the defaults below.
+
+| Parameter | Default |
+| --- | --- |
+| Run / walk / crouch | 5.5 / 2.6 / 1.8 m/s |
+| Acceleration / braking / air control | 36 / 45 / 6 m/s² |
+| Ground friction / eye smoothing | 8 / 18 per second |
+| Jump speed | 4.8 m/s |
+| Maximum step / slope | 0.28 m / 45° |
+
+The controller integrates at 120 Hz. Ground friction acts on release. The camera smooths stair motion separately from the collision capsule. A jump retains horizontal momentum when input stops. Check the [traversal tests](../../tests/fps_foundry.h) for the routes replayed with 30, 60 and 120 input updates per second. These tests do not measure display latency.
+
 ## Maps
 
 Start with engine primitives and tune traversal times before replacing the geometry. The approximate footprints are design targets.

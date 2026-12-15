@@ -1,4 +1,5 @@
 #include "GameLayer.h"
+#include "prehistoric/core/ImGUI/PhysicsOverlay.h"
 #include "platform/opengl/rendering/GLRenderer.h"
 #include "platform/vulkan/rendering/VKRenderer.h"
 #include "prehistoric/application/Application.h"
@@ -48,6 +49,7 @@ namespace FPS
 
     void GameLayer::Switch(Screen next)
     {
+        if (next == Screen::Settings) settingsParent = screen;
         if ((screen == Screen::Playing) != (next == Screen::Playing))
         {
             FirstPersonControl::Capture(Rendering(), next == Screen::Playing);
@@ -79,6 +81,7 @@ namespace FPS
         {
             if (screen == Screen::Playing) Switch(Screen::Paused);
             else if (screen == Screen::Paused) Switch(Screen::Playing);
+            else if (screen == Screen::Settings) Switch(settingsParent);
             else Switch(Screen::Main);
         }
         if (screen != Screen::Playing) return;
@@ -87,6 +90,7 @@ namespace FPS
             Switch(Screen::Paused);
             return;
         }
+        if (InputInstance.IsKeyPushed(PR_KEY_F3)) showPhysics = !showPhysics;
         const double now = TimeSeconds();
         Play(static_cast<float>(std::clamp(now - previous, 0.0, 0.1)));
         previous = now;
@@ -126,6 +130,9 @@ namespace FPS
     void GameLayer::DrawHUD()
     {
         auto* viewport = ImGui::GetMainViewport();
+        if (showPhysics)
+            DrawPhysicsOverlay(*scene->getSceneRoot(), *Rendering().getCamera(), viewport->Pos, viewport->Size,
+                               &player->World());
         auto* draw = ImGui::GetForegroundDrawList();
         const auto center = viewport->GetCenter();
         const auto colour = target ? IM_COL32(94,255,190,255) : IM_COL32_WHITE;
@@ -175,7 +182,7 @@ namespace FPS
         ImGui::Begin("FPS Game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
         ImGui::Dummy({0, view->Size.y * 0.09f});
-        ImGui::TextColored({0.36f, 0.9f, 0.75f, 1}, "PREHISTORIC ENGINE    /    0.1");
+        ImGui::TextColored({0.36f, 0.9f, 0.75f, 1}, "PREHISTORIC ENGINE    /    0.2");
         ImGui::SetWindowFontScale(2.1f);
         ImGui::TextUnformatted(screen == Screen::Maps ? "Select map" : screen == Screen::Paused ? "Paused" :
                                screen == Screen::Settings ? "Settings" : "FPS Game");
@@ -199,7 +206,8 @@ namespace FPS
                     Rendering().getRenderer()->ResetTemporalHistory();
             }
             else ImGui::TextDisabled("VXGI unavailable on this device");
-            if (button("Back")) Switch(Screen::Main);
+            ImGui::Checkbox("Physics overlay (F3)", &showPhysics);
+            if (button("Back")) Switch(settingsParent);
         }
         else if (screen == Screen::Maps)
         {
@@ -217,6 +225,7 @@ namespace FPS
         else if (screen == Screen::Paused)
         {
             if (button("Resume")) Switch(Screen::Playing);
+            if (button("Settings")) Switch(Screen::Settings);
             if (button("Main menu")) Switch(Screen::Main);
         }
         else

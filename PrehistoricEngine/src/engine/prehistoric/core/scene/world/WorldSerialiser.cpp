@@ -298,13 +298,19 @@ namespace Prehistoric {
                             comp_json["range"] = lightComp->getRadius();
                             comp_json["illuminate"] = lightComp->illuminates();
                             comp_json["cast_shadows"] = lightComp->castShadows();
-                        } else if (comp->getComponentType() == ComponentType::BoxCollider) {
-                            const auto* box = static_cast<const BoxCollider*>(comp);
-                            const auto& h = box->halfExtent;
-                            comp_json = {{"type", BoxCollider::Name}, {"dynamic", box->dynamic},
-                                         {"half_extent", {h.x, h.y, h.z}}};
+                        } else if (comp->getComponentType() == ComponentType::BodyCollider) {
+                            const auto* body = static_cast<const BodyCollider*>(comp);
+                            const auto& h = body->halfExtent;
+                            comp_json = {{"type", body->sphere ? BodyCollider::Sphere : BodyCollider::Box},
+                                         {"dynamic", body->dynamic}, {"mass", body->mass},
+                                         {"friction", body->friction}, {"restitution", body->restitution}};
+                            if (body->sphere) comp_json["radius"] = body->radius;
+                            else comp_json["half_extent"] = {h.x, h.y, h.z};
                         } else if (comp->getComponentType() == ComponentType::PlayerSpawn) {
                             comp_json = {{"type", PlayerSpawn::Name}};
+                            const auto& movement = static_cast<const PlayerSpawn*>(comp)->movement;
+                            for (const auto& field : movementFields)
+                                comp_json["movement"][field.key] = movement.*field.value;
                         } else if (comp->getComponentType() == ComponentType::VolumetricSphereComponent) {
                             const auto *sphere = static_cast<const VolumetricSphereComponent *>(comp);
                             const auto &tint = sphere->getTint();
