@@ -609,6 +609,7 @@ namespace Prehistoric {
         vkDestroyPipeline(handle, reflectionDepthPipeline, nullptr);
         vkDestroyPipelineLayout(handle, reflectionDepthLayout, nullptr);
         vkDestroyPipeline(handle, tracePipeline, nullptr);
+        vkDestroyPipeline(handle, filteredTracePipeline, nullptr);
         vkDestroyPipelineLayout(handle, traceLayout, nullptr);
         vkDestroyPipeline(handle, volumePipeline, nullptr);
         vkDestroyPipelineLayout(handle, volumeLayout, nullptr);
@@ -841,7 +842,7 @@ namespace Prehistoric {
     }
 
     void VKRenderpass::TraceVoxelScreen(VKCommandBuffer *buffer, VKRenderer &renderer) {
-        if (!tracePipeline) {
+        if (!traceLayout) {
             VkDescriptorSetLayout sets[] = {hdrSetLayout, voxelPass->GridLayout()};
             VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
             VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -850,8 +851,11 @@ namespace Prehistoric {
             create.pushConstantRangeCount = 1;
             create.pPushConstantRanges = &push;
             Check(vkCreatePipelineLayout(device->getDevice(), &create, nullptr, &traceLayout));
-            const char *shader = "vulkan/voxel/trace.spv";
-            tracePipeline =
+        }
+        auto& pipeline = filteredTrace ? filteredTracePipeline : tracePipeline;
+        if (!pipeline) {
+            const char *shader = filteredTrace ? "vulkan/voxel/trace_filtered.spv" : "vulkan/voxel/trace.spv";
+            pipeline =
                     CreateFullscreenPipeline("vulkan/postProcessing/hdr_VS.spv", shader, traceLayout, bloomPass);
         }
         bool half = renderer.voxelHalfResolution;
@@ -868,7 +872,7 @@ namespace Prehistoric {
         VkViewport viewport{0, 0, float(size.width), float(size.height), 0, 1};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &begin.renderArea);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, tracePipeline);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         VkDescriptorSet sets[] = {receiverInputs, voxelPass->GridSet()};
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, traceLayout, 0, 2, sets, 0, nullptr);
         auto min = renderer.voxelCenter - Vector3f(renderer.voxelExtent * 0.5f);
@@ -905,9 +909,13 @@ namespace Prehistoric {
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         }
+        schedule.Begin(cascadeSnapshot, renderer.voxelIncremental && renderer.voxelGI && !renderer.voxelSunShadows,
+                       renderer.voxelGeneration, renderer.voxelGI ? renderer.voxelBounces : 0);
+        renderer.voxelScheduled = schedule.selected;
+        renderer.voxelPublishedBytes = 0;
         renderer.voxelCascadeBytes = bytes;
         Voxels(renderer.voxelResolution, true);
-        for (unsigned i = 1; i < 4; ++i) {
+        for (unsigned i = 1; i < MaxVoxelCascades; ++i) {
             if (i < cascadeSnapshot.meta[0] && !farVoxels[i - 1])
                 farVoxels[i - 1] = std::make_unique<VKVoxelView>(device, *this,
                                                                  editorOutput ? editorPass : presentPass, 64, true);
@@ -931,24 +939,29 @@ namespace Prehistoric {
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                  0, 1, &memory, 0, nullptr, 0, nullptr);
         };
-        barrier(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        vkCmdUpdateBuffer(cmd, cascadeBuffer->getBuffer(), 0, sizeof(cascadeSnapshot), &cascadeSnapshot);
-        bool lightingChanged = false;
+        unsigned changed = 0;
+        renderer.voxelCascadeUpdates = {};
         for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
+            if (!schedule.Active(i)) continue;
             const auto &bounds = cascadeSnapshot.bounds[i];
             renderer.voxelCenter = Vector3f(bounds[0], bounds[1], bounds[2]) + Vector3f(bounds[3] / 2);
             renderer.voxelExtent = bounds[3];
             renderer.voxelUpdate = {};
             auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-            if (pass.cascadeSource != cascadeBuffer->getBuffer()) pass.InvalidateLighting();
+            if (schedule.reset || pass.cascadeSource != cascadeBuffer->getBuffer()) pass.InvalidateLighting();
             pass.cascadeSource = cascadeBuffer->getBuffer();
             pass.cascadeSourceBytes = cascadeBuffer->getSize();
             pass.Prepare(cmd, renderer, true);
-            lightingChanged |= pass.lightingChanged;
+            if (pass.lightingChanged) changed |= 1u << i;
             renderer.voxelCascadeUpdates[i] = renderer.voxelUpdate;
         }
-        auto publish = [&]() {
+        const unsigned work = schedule.Work(changed);
+        auto publish = [&](bool geometry, bool light) {
+            // Previous-frame feedback must read the old world bounds until every dispatch has finished.
+            barrier(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            vkCmdUpdateBuffer(cmd, cascadeBuffer->getBuffer(), 0, sizeof(cascadeSnapshot), &cascadeSnapshot);
             for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
+                if (!(work & (1u << i))) continue;
                 auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
                 const auto &grid = cascadeSnapshot.grids[i];
                 const uint32_t n = grid[0], count = n * n * n, pyramid = VoxelPyramid(n);
@@ -958,17 +971,22 @@ namespace Prehistoric {
                     {0, VkDeviceSize(grid[1]) * 4, VkDeviceSize(pyramid) * 4},
                     {
                         VkDeviceSize(radiance) * 4, VkDeviceSize(grid[2]) * 4,
-                        VkDeviceSize(2 * pyramid + 12 * (pyramid - count)) * 4
+                        VkDeviceSize(2 * pyramid + (renderer.voxelDirectional ? 12 * (pyramid - count) : 0)) * 4
                     }
                 };
-                vkCmdCopyBuffer(cmd, pass.Buffer(), cascadeBuffer->getBuffer(), 2, regions);
+                const bool occupancy = geometry && (changed & (1u << i));
+                renderer.voxelPublishedBytes += (occupancy ? regions[0].size : 0) + (light ? regions[1].size : 0);
+                if (occupancy || light)
+                    vkCmdCopyBuffer(cmd, pass.Buffer(), cascadeBuffer->getBuffer(), unsigned(occupancy) + unsigned(light),
+                                    regions + (occupancy ? 0 : 1));
             }
             barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         };
-        if (lightingChanged) {
-            publish(); // Current geometry must be visible to cross-cascade shadows.
-            // Every cascade must start from direct light, including otherwise unchanged grids.
-            for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
+        if (work) {
+            const bool feedback = schedule.warm && renderer.voxelBounces > 1;
+            if (!schedule.warm) publish(true, false);
+            for (unsigned i = 0; renderer.voxelGI && i < cascadeSnapshot.meta[0]; ++i) {
+                if (!(work & (1u << i))) continue;
                 auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
                 const auto &b = cascadeSnapshot.bounds[i];
                 renderer.voxelCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
@@ -976,21 +994,29 @@ namespace Prehistoric {
                 pass.InvalidateLighting();
                 pass.Prepare(cmd, renderer, true, true);
             }
-            publish();
+            if (!feedback && renderer.voxelGI) publish(schedule.warm, true);
             voxelPass->Mark(cmd, VKVoxelView::Bounces, false);
-            for (int bounce = 1; renderer.voxelGI && bounce < renderer.voxelBounces; ++bounce) {
+            const int rounds = feedback ? 2 : renderer.voxelBounces;
+            for (int bounce = 1; renderer.voxelGI && bounce < rounds; ++bounce) {
                 for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
+                    if (!(work & (1u << i))) continue;
                     auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-                    pass.CascadeBounce(cmd, bounce,
-                                       bounce + 1 == renderer.voxelBounces);
+                    pass.CascadeBounce(cmd, bounce, bounce + 1 == rounds);
                 }
-                publish();
+                publish(feedback, true);
             }
             voxelPass->Mark(cmd, VKVoxelView::Bounces, true);
         }
         renderer.voxelCenter = center;
         renderer.voxelExtent = width;
         renderer.voxelUpdate = renderer.voxelCascadeUpdates[0];
+        filteredTrace = voxelPass->FilterNearGrid(cmd, renderer.voxelGI && renderer.voxelHardwareFilter &&
+                                                renderer.voxelResolution <= 128, (work & 1u) != 0);
+        renderer.voxelFilterActive = filteredTrace;
+        if (voxelPass->textures) {
+            const auto n = renderer.voxelResolution;
+            renderer.voxelCascadeBytes += 8ull * (VoxelPyramid(n) + 6 * VoxelPyramid(n / 2));
+        }
         barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         VkDescriptorBufferInfo grid{cascadeBuffer->getBuffer(), 0, cascadeBuffer->getSize()};
         VkWriteDescriptorSet write{
@@ -1004,8 +1030,9 @@ namespace Prehistoric {
         if (!voxelPass || voxelPass->resolution != resolution || voxelPass->lighting != lighting) {
             if (voxelPass) vkDeviceWaitIdle(device->getDevice());
             vkDestroyPipeline(device->getDevice(), tracePipeline, nullptr);
+            vkDestroyPipeline(device->getDevice(), filteredTracePipeline, nullptr);
             vkDestroyPipelineLayout(device->getDevice(), traceLayout, nullptr);
-            tracePipeline = VK_NULL_HANDLE;
+            tracePipeline = filteredTracePipeline = VK_NULL_HANDLE;
             traceLayout = VK_NULL_HANDLE;
             voxelPass = std::make_unique<VKVoxelView>(device, *this, editorOutput ? editorPass : presentPass,
                                                       resolution, lighting);

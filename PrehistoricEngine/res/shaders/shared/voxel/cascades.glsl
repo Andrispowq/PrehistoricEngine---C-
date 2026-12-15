@@ -1,5 +1,6 @@
 // Read-only snapshot shared by both APIs. All traversal distances are world units.
 // cascadeWords is a uint SSBO, with the VoxelCascadeSnapshot header at word zero.
+bool vxAdaptive() { return cascadeWords[2] != 0u; }
 int vxCascadeCount() { return int(cascadeWords[0]); }
 vec4 vxCascadeBounds(int c)
 {
@@ -9,7 +10,7 @@ vec4 vxCascadeBounds(int c)
 }
 uvec4 vxCascadeGrid(int c)
 {
-    int b = 20 + 4 * c;
+    int b = 28 + 4 * c; // metadata and six bounds
     return uvec4(cascadeWords[b], cascadeWords[b + 1], cascadeWords[b + 2], cascadeWords[b + 3]);
 }
 float vxCascadeCell(int c) { return vxCascadeBounds(c).w / float(vxCascadeGrid(c).x); }
@@ -22,7 +23,7 @@ bool vxCascadeContains(int c, vec3 p)
 int vxCascadeAt(vec3 p, float diameter)
 {
     for (int c = 0; c < vxCascadeCount(); ++c)
-    if (vxCascadeContains(c, p) && (diameter < 2.0 * vxCascadeCell(c) || c + 1 == vxCascadeCount())) return c;
+    if (vxCascadeContains(c, p) && (vxAdaptive() || diameter < 2.0 * vxCascadeCell(c) || c + 1 == vxCascadeCount())) return c;
     // Wide cones may still overlap the outer volume.
     return vxCascadeContains(vxCascadeCount() - 1, p) ? vxCascadeCount() - 1 : -1;
 }
@@ -67,15 +68,22 @@ vec4 vxCascadeDirectional(int c, vec3 p, vec3 ray, int level)
 vec4 vxCascadeSample(int c, vec3 p, vec3 ray, float diameter)
 {
     float lod = clamp(log2(max(1.0, diameter / vxCascadeCell(c))), 0.0, float(findMSB(vxCascadeGrid(c).x)));
+    #ifdef VX_NEAR_TEXTURE
+    if (c == 0 && VX_NEAR_TEXTURE) {
+        vec4 b = vxCascadeBounds(0);
+        return sampleConeRadiance((p - b.xyz) / b.w, ray, lod);
+    }
+    #endif
+    #ifdef VX_PROPAGATION
+    // Secondary transport is low frequency. One spatially filtered isotropic
+    // level avoids two sets of six directional lookups per cone step.
+    if (vxAdaptive()) return vxCascadeLevel(c, p, int(lod + .5), -1);
+    #endif
     int low = int(lod), high = min(low + 1, findMSB(vxCascadeGrid(c).x));
-    #ifdef VOXEL_SKIP_ZERO_WEIGHT_SAMPLES
     vec4 lower = vxCascadeDirectional(c, p, ray, low);
     float fraction = fract(lod);
     if (fraction == 0.0 || low == high) return lower;
     return mix(lower, vxCascadeDirectional(c, p, ray, high), fraction);
-    #else
-    return mix(vxCascadeDirectional(c, p, ray, low), vxCascadeDirectional(c, p, ray, high), fract(lod));
-    #endif
 }
 vec4 vxCascadeSampleBlended(vec3 p, vec3 ray, float diameter)
 {
@@ -86,13 +94,13 @@ vec4 vxCascadeSampleBlended(vec3 p, vec3 ray, float diameter)
     {
         vec4 b = vxCascadeBounds(c);
         vec3 edge = min(p - b.xyz, b.xyz + b.w - p);
-        float margin = max(2.0 * vxCascadeCell(c), diameter);
+        float margin = vxAdaptive() ? 2.0 * vxCascadeCell(c) : max(2.0 * vxCascadeCell(c), diameter);
         float edgeBlend = 1.0 - smoothstep(0.0, margin, min(edge.x, min(edge.y, edge.z)));
-        float lodBlend = smoothstep(vxCascadeCell(c), 2.0 * vxCascadeCell(c), diameter);
+        // Keep the finer directional mips until the footprint spans the next grid's cells.
+        float transition = vxCascadeCell(c);
+        float lodBlend = vxAdaptive() ? 0.0 : smoothstep(transition, 2.0 * transition, diameter);
         float blend = max(edgeBlend, lodBlend);
-        #ifdef VOXEL_SKIP_ZERO_WEIGHT_SAMPLES
         if (blend > 0.0)
-        #endif
             value = mix(value, vxCascadeSample(c + 1, p, ray, diameter), blend);
     }
     return value;
@@ -156,7 +164,33 @@ vec4 vxCascadeTrace(vec3 position, vec3 normal, vec3 direction, float slope)
     int c = vxCascadeAt(position, 0.0);
     if (c < 0) return vec4(0);
     float cell = vxCascadeCell(c);
+    // Wide lobes integrate coverage directly. Reserve exact occupancy traversal
+    // for narrow reflections and visibility rays.
+    if (vxAdaptive() && slope >= 0.45) {
+        vec3 origin = position + normal * (0.8 * cell);
+        float t = 0.7 * cell;
+        vec4 integrated = vec4(0);
+        for (int i = 0; i < 24 && integrated.a < .99; ++i) {
+            vec3 p = origin + direction * t;
+            if (!vxCascadeContains(vxCascadeCount() - 1, p)) break;
+            float diameter = max(cell, slope * t);
+            integrated += (1.0 - integrated.a) * vxCascadeSampleBlended(p, direction, diameter);
+            t += diameter;
+        }
+        return integrated;
+    }
     vec3 start = position + normal * cell + direction * (0.25 * cell);
+    if (vxAdaptive()) {
+        // Leave the receiver cell along its dominant normal. A whole-cell bias can
+        // jump across a second surface when the receiver is close to a face.
+        vec3 local = fract((position - vxCascadeBounds(c).xyz) / cell);
+        vec3 gap = mix(local, 1.0 - local, greaterThan(normal, vec3(0)));
+        vec3 a = abs(normal);
+        int axis = a.x > a.y ? 0 : 1;
+        if (a.z > a[axis]) axis = 2;
+        float offset = (gap[axis] + 0.04) / max(a[axis], 0.001);
+        start = position + cell * (offset * normal + 0.04 * direction);
+    }
     float distance;
     int hitCascade;
     ivec3 hitCell;
@@ -179,6 +213,15 @@ vec4 vxCascadeTrace(vec3 position, vec3 normal, vec3 direction, float slope)
     {
         uvec4 grid = vxCascadeGrid(hitCascade);
         vec3 colour = vxCascadeFlux(int(grid.z) + 2 * vxCascadeIndex(hitCell, int(grid.x))).rgb;
+        if (vxAdaptive() && slope > 0.0) {
+            // Use the surface footprint at the actual hit. Unpremultiply after
+            // filtering so an isolated occupied texel does not darken twice.
+            float size = vxCascadeCell(hitCascade);
+            float footprint = max(size, distance * slope);
+            vec4 value = vxCascadeSample(hitCascade, start + direction * (distance + .25 * size),
+                                         direction, footprint);
+            if (value.a > .02) colour = mix(colour, value.rgb / value.a, smoothstep(.02, .45, value.a));
+        }
         sum += (1.0 - sum.a) * vec4(colour, 1);
     }
     else if (exhausted) sum.a = 1.0;
@@ -190,7 +233,10 @@ bool vxCascadeInside(vec3 p)
 }
 vec4 vxCascadeReflection(vec3 p, vec3 normal, vec3 direction, float roughness)
 {
-    return vxCascadeTrace(voxelOcclusionMin + p * voxelOcclusionExtent, normal, direction, 2.0 * roughness * roughness);
+    if (vxAdaptive() && roughness >= .85) return vec4(0);
+    vec4 reflected = vxCascadeTrace(voxelOcclusionMin + p * voxelOcclusionExtent, normal, direction,
+                                    2.0 * roughness * roughness);
+    return vxAdaptive() ? reflected * (1.0 - smoothstep(.55, .85, roughness)) : reflected;
 }
 float vxCascadeVisibility(vec3 position, vec3 normal, vec3 direction, float limit)
 {

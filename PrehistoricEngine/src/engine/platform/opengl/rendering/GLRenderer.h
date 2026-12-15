@@ -47,6 +47,13 @@ namespace Prehistoric {
 
         void RequestEnvironmentBake() override;
 
+        void ConfigureVoxelGrid(int resolution, int passes) override {
+            auto& settings = voxelPass->GetSettings();
+            settings.resolutionIndex = resolution == 64 ? 0 : 1;
+            settings.traceDepth = passes;
+            settings.halfResolution = settings.directionalMips = true;
+        }
+
         Vector4f GetVoxelVolume() const override {
             const auto &settings = voxelPass->GetSettings();
             return Vector4f(settings.center, settings.extent);

@@ -17,7 +17,7 @@ uint readVoxel(ivec3 p) {
     int size = voxelResolution();
     uint value = cells[p.x + size * (p.y + size * p.z)];
     if (value == 0u || (resolution >> 16) == 0) return value;
-    const vec3 colours[4] = vec3[4](vec3(1, .25, .15), vec3(.2, 1, .3), vec3(.2, .5, 1), vec3(1, .4, 1));
+    const vec3 colours[6] = vec3[6](vec3(1, .25, .15), vec3(.2, 1, .3), vec3(.2, .5, 1), vec3(1, .4, 1), vec3(1,.8,.1), vec3(.1,1,1));
     return packUnorm4x8(vec4(colours[(resolution >> 16) - 1], 1));
 }
 

@@ -106,6 +106,7 @@ namespace Prehistoric {
         renderingEngine->getRenderer()->depthOfField = scene->depthOfField;
         renderingEngine->getRenderer()->temporal = scene->temporal;
         renderingEngine->getRenderer()->ResetTemporalHistory();
+        ++renderingEngine->getRenderer()->voxelGeneration;
         renderingEngine->getRenderer()->RequestEnvironmentBake();
 
         const auto &pose = scene->getInitialCamera();

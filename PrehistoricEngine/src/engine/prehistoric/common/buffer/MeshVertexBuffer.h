@@ -21,6 +21,8 @@ namespace Prehistoric {
 
         Model &getModel() { return model; }
 
+        bool IntersectsVolume(uint32_t part, const Matrix4f& transform, const Vector3f& minimum, float width) const;
+
         // Local ray direction retains the world distance parameter under instance scaling.
         std::optional<uint32_t> Raycast(const Vector3f &origin, const Vector3f &direction,
                                         FrontFace face, float &maxDistance, Vector3f& normal) const;

@@ -46,6 +46,11 @@ namespace Prehistoric {
         bool voxelView = false;
         bool voxelHalfResolution = true;
         bool voxelGI = false, voxelDirectional = true, voxelSunShadows = false;
+        void ConfigureVoxelGrid(int resolution, int passes) override {
+            voxelResolution = resolution;
+            voxelBounces = passes;
+            voxelHalfResolution = voxelDirectional = true;
+        }
         int voxelResolution = 128, voxelBounces = 4;
         double voxelMilliseconds[6]{-1, -1, -1, -1, -1, -1};
         float voxelStrength = 1.0f;

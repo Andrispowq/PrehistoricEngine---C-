@@ -350,16 +350,46 @@ project "GLFW"
         links { "-framework Cocoa", "-framework IOKit", "-framework CoreFoundation" }
     filter {}
 
+-- Solution-only dependencies disappear when MSBuild is given a single .vcxproj.
+-- Give Visual Studio a build-only project reference. Only the small utility must
+-- always run: CMake decides which individual shader outputs are stale.
+local resourceConsumers = { FPSGame = true, Prehistoric = true, PrehistoricEditor = true }
+if _ACTION == "vs2022" then
+    require("vstudio")
+    local p = premake
+    p.override(p.vstudio.vc2010.elements, "project", function(base, prj)
+        local elements = base(prj)
+        if prj.name == "EngineResources" then
+            table.insert(elements, function()
+                p.w('<PropertyGroup><DisableFastUpToDateCheck>true</DisableFastUpToDateCheck></PropertyGroup>')
+            end)
+        elseif resourceConsumers[prj.name] then
+            table.insert(elements, function()
+                local resources = p.workspace.findproject(prj.workspace, "EngineResources")
+                p.push('<ItemGroup>')
+                p.push('<ProjectReference Include="..\\build\\premake-resources\\EngineResources.vcxproj">')
+                p.w('<Project>{%s}</Project>', resources.uuid)
+                p.w('<ReferenceOutputAssembly>false</ReferenceOutputAssembly>')
+                p.w('<LinkLibraryDependencies>false</LinkLibraryDependencies>')
+                p.pop('</ProjectReference>')
+                p.pop('</ItemGroup>')
+            end)
+        end
+        return elements
+    end)
+end
+
 -- Native Premake builds use the same portable resource graph as CMake/CLion.
 -- A Utility dependency runs even when only a shader/font changed.
 group "Dependencies"
 project "EngineResources"
     location "build/premake-resources"
     kind "Utility"
-    local resourceBuild = '%{wks.location}/build/resources-' .. outputdir
-    local resourceOutput = '%{wks.location}/bin/' .. outputdir .. '/engine-resources'
+    local root = _ACTION == "vs2022" and "$(ProjectDir)../.." or "%{wks.location}"
+    local resourceBuild = root .. '/build/resources-' .. outputdir
+    local resourceOutput = root .. '/bin/' .. outputdir .. '/engine-resources'
     prebuildcommands {
-        'cmake -S "%{wks.location}/scripts/resources" -B "' .. resourceBuild .. '" -DPREHISTORIC_RESOURCE_OUTPUT="' .. resourceOutput .. '" && ' ..
+        'cmake -S "' .. root .. '/scripts/resources" -B "' .. resourceBuild .. '" -DPREHISTORIC_RESOURCE_OUTPUT="' .. resourceOutput .. '" && ' ..
         'cmake --build "' .. resourceBuild .. '" --config %{cfg.buildcfg} --target EngineResources'
     }
     filter {}

@@ -2,6 +2,7 @@
 #define RENDERER_H
 
 #include "PresentationFrame.h"
+#include "VoxelCascades.h"
 
 #include "prehistoric/common/rendering/DepthOfField.h"
 #include "prehistoric/common/rendering/Temporal.h"
@@ -78,6 +79,14 @@ namespace Prehistoric {
         bool terrainReceivesGI = false;
         bool voxelFollowCamera = true;
         unsigned voxelCascadeCount = 4;
+        bool voxelIncremental = false;
+        bool voxelHardwareFilter = false, voxelFilterActive = false;
+        inline static constexpr const char* voxelPresets[] = {"Reference", "Compact", "Interior", "Outdoor"};
+        uint64_t voxelGeneration = 0, voxelPublishedBytes = 0;
+        unsigned voxelScheduled = 0;
+        void SetVoxelPreset(int preset);
+        virtual void ConfigureVoxelGrid(int resolution, int passes) = 0;
+        int voxelPreset = 0;
         int voxelDebugCascade = 0;
         bool voxelCascadeColours = false;
         uint64_t voxelCascadeBytes = 0;
@@ -90,7 +99,7 @@ namespace Prehistoric {
             uint64_t dirtyCells = 0;
         } voxelUpdate;
 
-        std::array<VoxelUpdate, 4> voxelCascadeUpdates{};
+        std::array<VoxelUpdate, MaxVoxelCascades> voxelCascadeUpdates{};
 
         float bloomIntensity = 0.05f;
         AmbientOcclusionSettings ambientOcclusion;

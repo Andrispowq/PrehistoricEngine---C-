@@ -24,6 +24,8 @@ uniform float volumeExtent;
 layout(std430, binding = 6) readonly buffer VoxelCascadeData { uint cascadeWords[]; };
 #define voxelOcclusionMin volumeMin
 #define voxelOcclusionExtent volumeExtent
+uniform bool hardwareFilter;
+#define VX_NEAR_TEXTURE hardwareFilter
 #include "shared/voxel/cascades.glsl"
 uniform vec3 cameraPosition;
 const float PI = 3.14159265359;
@@ -62,6 +64,7 @@ void main()
         float ao = encodedAO - (terrain ? 3.0 : 1.0);
         vec3 origin = (position.xyz - volumeMin) / volumeExtent;
         float weight = voxelReflectionWeight(metallic, surface.a, giStrength);
+        if (vxAdaptive()) weight *= mix(1.0 - smoothstep(.45, .65, surface.a), 1.0, metallic);
         if (useScreenReflections) weight *= 1.0 - imageLoad(screenConfidence, pixel).r;
         if (applySpecular && weight > 0.0 && inside(origin))
         {

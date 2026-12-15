@@ -58,7 +58,8 @@ namespace Prehistoric {
 
         VkBuffer CascadeBuffer() const;
 
-        std::array<std::unique_ptr<VKVoxelView>, 3> farVoxels;
+        VoxelSchedule schedule;
+        std::array<std::unique_ptr<VKVoxelView>, MaxVoxelCascades - 1> farVoxels;
         std::unique_ptr<VKBuffer> cascadeBuffer;
         VoxelCascadeSnapshot cascadeSnapshot{};
 
@@ -149,7 +150,8 @@ namespace Prehistoric {
         VkFramebuffer indirectFrames[2]{};
         VkDescriptorSet receiverInputs{};
         VkPipelineLayout traceLayout{};
-        VkPipeline tracePipeline{};
+        VkPipeline tracePipeline{}, filteredTracePipeline{};
+        bool filteredTrace = false;
         std::unordered_map<const Water *, WaterTargets> waterTargets;
         // Sequential water captures share attachments whose contents are discarded.
         std::unique_ptr<VKImage> captureDepth;

@@ -34,5 +34,31 @@ int main() {
     assert(snapshot.bounds[0][0] == previous.bounds[0][0] + 2);
     assert(snapshot.bounds[1] == previous.bounds[1]);
     assert(snapshot.bounds[3] == previous.bounds[3]);
+    VoxelSchedule schedule;
+    auto step = [&](float x, uint64_t scene = 1) {
+        MakeVoxelCascades(snapshot, 64, 6, {x, 0, 0}, 32, true);
+        schedule.Begin(snapshot, true, scene, 2);
+    };
+    step(0);
+    assert(snapshot.meta[0] == 6 && schedule.selected == 63 && !schedule.warm);
+    assert(schedule.Work(63) == 63);
+    const auto oldBounds = snapshot.bounds[2];
+    step(4);
+    assert(schedule.selected == 3 && schedule.warm && snapshot.bounds[2] == oldBounds);
+    assert(schedule.Work(1) == 1);
+    step(4);
+    assert(schedule.selected == 5 && snapshot.bounds[2] != oldBounds);
+    assert(schedule.Work(0) == 4);
+    for (int i = 0; i < 6; ++i) {
+        step(4);
+        schedule.Work(0);
+    }
+    assert(schedule.pending == 0);
+    step(40);
+    assert(!schedule.warm && schedule.selected == 63);
+    step(40, 2);
+    assert(schedule.reset && !schedule.warm);
+    MakeVoxelCascades(snapshot, 64, 9, {0, 0, 0}, 32, true);
+    assert(snapshot.meta[0] == MaxVoxelCascades);
     std::cout << "Voxel scroll planning passed\n";
 }

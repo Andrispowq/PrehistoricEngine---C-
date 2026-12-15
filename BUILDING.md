@@ -208,7 +208,7 @@ cmake --preset debug
 cmake --build --preset debug --target Prehistoric PrehistoricEditor --parallel 4
 ```
 
-Both application targets depend on `EngineResources`. For resource-only work:
+All three applications depend on `EngineResources`. For resource-only work:
 
 ```sh
 cmake --build --preset debug --target EngineResources
@@ -225,8 +225,11 @@ OpenGL continues to compile GLSL at runtime. Shader compilation failures fail th
 build. Do not check generated `.spv` files into the source resource tree.
 
 Native Premake Visual Studio builds use an `EngineResources` Utility project that
-invokes the same standalone CMake resource build. Both apps depend on this project,
-so shader-only edits are processed without requiring a C++ relink. CMake and `glslc`
+invokes the same standalone CMake resource build. The vs2022 generator adds a build-only
+project reference from FPSGame, Prehistoric and PrehistoricEditor. Build the solution
+or an individual application to recheck shader dependencies and restore missing
+SPIR-V without requiring a C++ relink. Reload regenerated projects in Visual Studio.
+Launching an existing executable directly bypasses the build. CMake and `glslc`
 must also be available to Visual Studio. Resources are shared at
 `bin/<configuration>-<system>-<architecture>/engine-resources`, alongside the
 application output folders. Regenerate the solution with the existing batch script.
@@ -620,8 +623,8 @@ rendered frame and bypass the refresh interval.
 
 ## Vulkan voxel global illumination
 
-The Vulkan editor opens Midnight Sponza with voxel GI enabled, four lighting passes
-(direct injection and three diffuse bounces), directional radiance mips and
+The Vulkan editor opens Midnight Sponza with voxel GI enabled, the Interior
+preset (direct injection and one diffuse bounce on a cold frame), directional radiance mips and
 half-resolution cone tracing. Press **G** to compare indirect lighting, **V** to
 inspect occupied cells, and **B** to cycle supported grids. **Render Settings**
 also controls grid placement, GI strength, bounce count, directional filtering,
@@ -631,10 +634,9 @@ indirect illumination.
 The compute pass conservatively budgets its storage grid and scrolling scratch
 buffer and the combined tracing snapshot against the device's maximum descriptor range.
 The combined allocation must fit a quarter of the device-local heap and a 768 MiB
-ceiling. A 128³ working grid occupies about 97 MiB; the three 64³ grids and shared
-snapshot bring the four-cascade allocation to about 190 MiB. Radiance is filtered
-from packed buffers; separate Vulkan filtered radiance images are no longer allocated. Sub-voxel camera movement reuses
-the bake. The
+ceiling. The optional near-grid cache uses seven filtered RGBA16F mip chains
+at resolutions up to 128 cubed. It falls back to the packed buffer when unsupported.
+Sub-voxel camera movement reuses the bake. The
 receiver pass records mesh position and normal, and a surface-aware filter
 applies the traced irradiance during material shading. Timings are shown in
 milliseconds on queues that support timestamps. The main shading measurement
@@ -642,41 +644,33 @@ includes the GI composite.
 
 ## Camera-following voxel volume
 
-Both backends now use up to four nested dense volumes. New renderer defaults are
-128³ over a full width of 256 world units, followed by three 64³ grids over widths
-512, 1,024 and 2,048. Changing the near width scales the outer
-widths to 2×, 4× and 8× that value. These are cubes: the default outer
-volume reaches approximately 1,024 units along each axis from the camera.
-The near resolution remains selectable, including 256³ where the combined GPU
-budget and descriptor-range limits permit it. Oversized choices are disabled or
-reduced before allocation. Cascade count and debug selection are runtime controls.
+Both backends support up to six nested dense volumes. Each distant grid has
+64 cells per axis and twice the width of the previous level. See the
+[VXGI presets and measurements](docs/VXGI_OVERHAUL.md). The reference setup
+retains four levels over widths 256, 512, 1024 and 2048. The editor selects
+Interior and the FPS game selects Compact. The game still requires enabling GI.
+Actual grid size depends on the device budget and descriptor limits.
 
 Each centre snaps independently to its own voxel size. Rotation and movement
 within a level's snapped cell reuse its geometry. Static mesh scrolling retains
 occupancy, material and emission cells, clears exposed cells and voxelises newly
-exposed regions. Mesh submissions are still traversed; spatial submission culling
-is not implemented. Scene/material edits and non-overlapping teleports use full
+exposed regions. Incremental presets test transformed submesh bounds against the
+volume before submitting geometry. Scene/material edits and non-overlapping teleports use full
 rebuilds. Terrain contribution and reception remain separate opt-ins; terrain
 coverage uses the full-rebuild path. Water never contributes occupancy.
 
 Tracing uses world-space distances and continues through coarser coverage instead
 of exposing the sky at a near-grid boundary. Hierarchical ray traversal limits
-empty-space steps when entering finer coverage. Cone samples choose levels from
-position and footprint, and blend premultiplied radiance and opacity across overlap
-regions. Reflection, diffuse, shadow, ambient-occlusion and optional terrain paths
-use the shared traversal. All levels publish direct lighting before synchronous
-bounce rounds; each round reads the same snapshot, then publishes its next-bounce
-radiance. Lighting changes or a scroll refresh lighting across all active levels.
-
-The tracing snapshot stores occupancy and half-float radiance chains in one SSBO.
-This avoids multiplying directional texture bindings past the devices' sampler
-limits. Vulkan copies packed chains into it; OpenGL exports 3D texture mip levels
-through a pixel-pack buffer without CPU readback. Vulkan no longer allocates
-unused filtered radiance images. Manual trilinear sampling and snapshot copies
-are real costs: this is a correctness implementation, not a demonstrated frame-time
-improvement. Stationary unchanged GI reuses the published snapshot. Whole-volume
-lighting, snapshot bandwidth, geometry submission culling, sparse storage and
-staggered distant updates remain optimisation work. Existing mesh voxelisation
+empty-space steps when entering finer coverage. Adaptive cones use the finest containing level and
+blend premultiplied samples across its edges. Sharp reflections and visibility
+rays use occupancy traversal. Reference mode publishes direct lighting across
+all levels before synchronous propagation. Incremental mode checks near coverage
+and one rotating distant grid per frame. A warm update reads previous world-space
+radiance, then publishes changed chains in a packed snapshot. Voxel sun shadows
+force synchronous updates. OpenGL reuses its existing textures for near filtering.
+Vulkan uploads the near grid for diffuse tracing. Propagation uses packed data.
+Stationary lighting reuses the snapshot after deferred updates settle.
+Existing mesh voxelisation
 samples projected pixel centres, so sub-voxel details can disappear at coarse
 levels; fully conservative mesh coverage remains a separate improvement.
 
@@ -787,8 +781,7 @@ lighting. The voxel bake in this scene gets its radiance from the emitters.
 
 The editor opens [Sponza Midnight Atmosphere](PrehistoricEditor/res/world/sponza_midnight_gi.json)
 by default. The OpenGL editor starts with voxel GI enabled on supported GPUs,
-four diffuse bounces, directional voxel mips, and a 256³ grid subject to the
-renderer’s memory budget.
+the Interior preset and directional voxel mips on supported devices.
 The sun stays directly below the scene and supplies no direct light or voxel
 radiance. The planet occludes the solar disk and single-scattered sunlight at
 this angle, so the atmosphere and its baked environment are black.

@@ -23,6 +23,20 @@ namespace Prehistoric {
         }
     }
 
+    bool MeshVertexBuffer::IntersectsVolume(uint32_t part, const Matrix4f& transform,
+                                             const Vector3f& minimum, float width) const {
+        const auto& bounds = pickBounds.at(part);
+        const auto center = (transform * Vector4f((bounds.low + bounds.high) * .5f, 1)).xyz() - minimum;
+        const auto half = (bounds.high - bounds.low) * .5f;
+        const auto radius = [&](int row) {
+            return std::abs(transform.m[row]) * half.x + std::abs(transform.m[row + 4]) * half.y +
+                   std::abs(transform.m[row + 8]) * half.z;
+        };
+        return center.x >= -radius(0) && center.x <= width + radius(0) &&
+               center.y >= -radius(1) && center.y <= width + radius(1) &&
+               center.z >= -radius(2) && center.z <= width + radius(2);
+    }
+
     static bool intersectsBounds(const Vector3f &low, const Vector3f &high, const Vector3f &origin,
                                  const Vector3f &direction, float farDistance) {
         float nearDistance = 0;

@@ -37,6 +37,8 @@ public:
             }
         };
         if (frame == 1) {
+            renderer->voxelIncremental = false;
+            renderer->voxelHardwareFilter = false;
             renderer->voxelCascadeCount = 4;
             renderer->voxelFollowCamera = true;
             renderer->voxeliseTerrain = false;

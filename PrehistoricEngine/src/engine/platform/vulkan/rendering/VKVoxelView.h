@@ -7,6 +7,7 @@
 
 namespace Prehistoric {
     class VKRenderer;
+    class VKVoxelTextures;
     class VKRenderpass;
 
     class VKVoxelView {
@@ -30,6 +31,9 @@ namespace Prehistoric {
         void CascadeBounce(VkCommandBuffer cmd, int bounce, bool last);
 
 
+        bool FilterNearGrid(VkCommandBuffer cmd, bool enable, bool dirty);
+        std::unique_ptr<VKVoxelTextures> textures;
+        bool uploaded = false, unavailable = false;
         VkDescriptorSet GridSet() const { return viewInputs; }
         VkDescriptorSetLayout GridLayout() const { return viewSet; }
 
@@ -66,6 +70,7 @@ namespace Prehistoric {
             VkImageView albedo;
             VkSampler sampler, metallicSampler;
             VkImageView metallic;
+            bool culled = false; // Per-grid visibility is independent of geometry identity.
 
             bool operator==(const Draw &other) const;
         };

@@ -15,3 +15,10 @@ endfunction()
 
 configure_fps_test(FPSGameSmoke FPSGame)
 configure_fps_test(FPSEditorSmoke PrehistoricEditor)
+
+add_executable(VoxelBenchmark EXCLUDE_FROM_ALL tests/voxel_benchmark.cpp)
+target_include_directories(VoxelBenchmark PRIVATE "$<TARGET_PROPERTY:FPSGame,INCLUDE_DIRECTORIES>")
+target_compile_definitions(VoxelBenchmark PRIVATE "$<TARGET_PROPERTY:FPSGame,COMPILE_DEFINITIONS>")
+target_compile_options(VoxelBenchmark PRIVATE "$<TARGET_PROPERTY:FPSGame,COMPILE_OPTIONS>")
+target_link_libraries(VoxelBenchmark PRIVATE PrehistoricEngine)
+add_dependencies(VoxelBenchmark EngineResources)

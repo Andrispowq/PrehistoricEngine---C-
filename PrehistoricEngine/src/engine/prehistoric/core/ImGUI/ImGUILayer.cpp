@@ -17,8 +17,20 @@
 
 namespace Prehistoric {
     void ImGuiLayer::DrawVoxelCascades(Renderer &renderer, unsigned nearResolution) {
+        int preset = renderer.voxelPreset;
+        if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, 4))
+            renderer.SetVoxelPreset(preset);
+        if (ImGui::Checkbox("Stagger distant GI", &renderer.voxelIncremental) |
+            ImGui::Checkbox("Near texture filtering", &renderer.voxelHardwareFilter)) {
+            ++renderer.voxelGeneration;
+            renderer.ResetTemporalHistory();
+        }
+        ImGui::TextDisabled("Voxel sun shadows require synchronous updates.");
+        ImGui::Text("Near cell %.3f | %s | copied %.2f MiB", renderer.GetVoxelVolume().w / nearResolution,
+                    renderer.voxelFilterActive ? "Texture" : "Buffer",
+                    double(renderer.voxelPublishedBytes) / (1024 * 1024));
         int count = int(renderer.voxelCascadeCount);
-        if (ImGui::SliderInt("Voxel cascades", &count, 1, 4)) {
+        if (ImGui::SliderInt("Voxel cascades", &count, 1, int(MaxVoxelCascades))) {
             renderer.voxelCascadeCount = unsigned(count);
             renderer.voxelDebugCascade = std::min(renderer.voxelDebugCascade, count - 1);
             renderer.ResetTemporalHistory();
@@ -31,7 +43,8 @@ namespace Prehistoric {
         for (int i = 0; i < count; ++i) {
             const auto &update = renderer.voxelCascadeUpdates[i];
             ImGui::Text("%d: %u cubed | width %.0f | %s | %llu cells", i, i ? 64 : nearResolution,
-                        width * float(1 << i), modes[update.mode], static_cast<unsigned long long>(update.dirtyCells));
+                        width * float(1 << i), (renderer.voxelScheduled & (1u << i)) ? modes[update.mode] : "deferred",
+                        static_cast<unsigned long long>(update.dirtyCells));
         }
     }
 

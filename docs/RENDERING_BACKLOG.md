@@ -20,12 +20,17 @@ instance settings, generated-resource ownership, authored attachments and world 
 [duplication contracts and limitations](../BUILDING.md#editor-render-settings). Native Vulkan multi-instance and
 world-load checks are covered; verify native OpenGL on a supported PC. macOS OpenGL compatibility is deferred below.
 
-**Camera-following voxel GI: four cascades implemented.** Both backends have independent snapped grids,
-incremental static mesh scrolling, blended tracing across levels and synchronous cross-cascade bounce rounds.
-The default widths are 256/512/1,024/2,048 with 128³/64³/64³/64³ grids. Terrain remains opt-in.
-See [scope and checks](../BUILDING.md#camera-following-voxel-volume). Next: profile snapshot copies and manual
-filtering, spatially cull submissions, then investigate staggered distant updates and partial lighting work.
-Native OpenGL GPU validation is explicitly postponed; Vulkan checks cover all four grids and traversal.
+**Camera-following VXGI overhaul.** [Delivery plan, measurements and references](VXGI_OVERHAUL.md).
+Both backends support six levels, scene presets, submesh culling, deferred updates,
+previous-frame radiance, filtered near sampling and edge-aware reconstruction.
+Visual Studio application builds request the shared shader graph.
+See [scope and checks](../BUILDING.md#camera-following-voxel-volume).
+
+- [ ] Profile sustained Release runs and individual GPU passes on more devices.
+- [ ] Check thin walls, moving emitters and camera cuts against the synchronous mode.
+      Improve conservative mesh coverage and reduce stale feedback after lighting changes.
+- [ ] Reduce full-grid injection, far-buffer sampling and upload costs. Compare partial
+      relighting against the same camera routes before increasing default resolution.
 
 **Terrain voxelisation and GI reception.** Optional terrain coverage and terrain/water GI reception are implemented,
 with native Vulkan smoke checks; see [scope and checks](../BUILDING.md#terrain-voxel-contribution-and-water-reception).

@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "VKVoxelView.h"
+#include "VKVoxelTextures.h"
 #include "VKRenderer.h"
 #include "VKEnvironmentLighting.h"
 #include "VKShadowPass.h"
@@ -99,7 +100,7 @@ namespace Prehistoric {
                 CheckVoxel(vkCreatePipelineLayout(device, &create, nullptr, &pipeline));
             };
             layout(VK_SHADER_STAGE_COMPUTE_BIT, 3, 2, sizeof(Surface), bakeSet, bakeLayout);
-            layout(VK_SHADER_STAGE_FRAGMENT_BIT, 1, lighting ? 1 : 0, 84, viewSet, viewLayout);
+            layout(VK_SHADER_STAGE_FRAGMENT_BIT, 1, lighting ? 8 : 0, 84, viewSet, viewLayout);
             auto compute = [&](const char *path, VkPipelineLayout layout, VkPipeline &out) {
                 auto code = ResourceLoader::LoadShaderVK(path);
                 VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -246,6 +247,9 @@ namespace Prehistoric {
                             mesh->FirstIndex(i), mesh->IndexCount(i) / 3, resolution,
                             uint32_t(mapped) | (lighting ? 2u : 0u)
                         };
+                        // Keep descriptor slots stable across scrolls, even for culled parts.
+                        draw.culled = renderer.voxelIncremental &&
+                            !mesh->IntersectsVolume(i, transform, {grid[0], grid[1], grid[2]}, grid[3]);
                         draws.push_back(draw);
                     }
                 }
@@ -279,7 +283,7 @@ namespace Prehistoric {
                 {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * count + 3 + 2 * uint32_t(terrains.size())},
                 {
                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                    2 * count + 3 + 12 * uint32_t(terrains.size())
+                    2 * count + 10 + 12 * uint32_t(terrains.size())
                 }
             };
             VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -390,6 +394,7 @@ namespace Prehistoric {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakePipeline);
         for (uint32_t i = 0; i < count; ++i) {
             const auto &draw = draws[i];
+            if (draw.culled) continue;
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeLayout, 0, 1, &sets[i], 0, nullptr);
             auto params = draw.surface;
             if (scroll.incremental) {
@@ -623,6 +628,29 @@ namespace Prehistoric {
         dispatch(3, 0);
         dispatch(last ? 5 : 4, 0);
         for (int level = 1; (resolution >> level) > 0; ++level) dispatch(2, level);
+    }
+
+    bool VKVoxelView::FilterNearGrid(VkCommandBuffer cmd, bool enable, bool dirty) {
+        if (!enable || unavailable) {
+            uploaded = false;
+            return false;
+        }
+        if (!textures) {
+            auto candidate = std::make_unique<VKVoxelTextures>();
+            try {
+                unavailable = !candidate->Init(*gpu, resolution);
+            } catch (const std::runtime_error&) {
+                unavailable = true;
+            }
+            if (unavailable) return false;
+            textures = std::move(candidate);
+        }
+        if (!uploaded || dirty) {
+            textures->Upload(cmd, Buffer(), resolution);
+            uploaded = true;
+        }
+        textures->Bind(viewInputs);
+        return true;
     }
 
     void VKVoxelView::Render(VkCommandBuffer cmd, VKRenderer &renderer, VkRenderPass pass, VkFramebuffer frame,

@@ -198,6 +198,7 @@ namespace Prehistoric {
         const auto snapshotBytes = MakeVoxelCascades(snapshot, size, voxelCascadeCount, {0, 0, 0}, voxelExtent,
                                                      voxelDirectional);
         auto bytes = snapshotBytes + VKVoxelView::GridBytes(size, true);
+        if (size <= 128) bytes += 8ull * (VoxelPyramid(size) + 6 * VoxelPyramid(size / 2));
         bytes += (snapshot.meta[0] - 1) * VKVoxelView::GridBytes(64, true);
         return snapshotBytes <= properties.limits.maxStorageBufferRange &&
                VKVoxelView::GridBytes(size, true) <= properties.limits.maxStorageBufferRange &&

@@ -27,6 +27,7 @@ EditorApp::EditorApp() : Application(true, true) {
         vk->voxelResolution = 128;
     }
 
+    rendering->getRenderer()->SetVoxelPreset(2);
     editor = new EditorLayer(std::move(scene));
     PushLayer(editor);
 }

@@ -13,6 +13,7 @@ uniform bool useEnvironment;
 #include "shared/voxel/voxel_cones.glsl"
 #include "opengl/voxel/voxel_surface.glsl"
 layout(std430, binding = 6) readonly buffer VoxelCascadeData { uint cascadeWords[]; };
+#define VX_PROPAGATION
 #define CASCADE_ENVIRONMENT
 #include "shared/voxel/cascades.glsl"
 

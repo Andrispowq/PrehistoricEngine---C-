@@ -240,6 +240,10 @@ namespace Prehistoric {
              })
             injectShader->AddUniform(uniform);
         cache->directionalMipShader->AddUniform("directionIndex");
+        for (auto *program : {compositeShader.get(), filterShader.get()}) {
+            program->AddUniform("hardwareFilter");
+            program->AddUniform("directionalMips");
+        }
         filterShader->AddUniform("useScreenReflections");
         filterShader->AddUniform("applyDiffuse");
         filterShader->AddUniform("applySpecular");
@@ -519,8 +523,15 @@ namespace Prehistoric {
                                              {center.x, center.y, center.z}, settings.extent, settings.directionalMips);
         const auto minimum = settings.center - Vector3f(settings.extent / 2);
         snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, settings.extent};
-        bool relight = cascadeBufferBytes != bytes;
+        const bool gi = settings.globalIllumination && !settings.debugView;
+        schedule.Begin(snapshot, renderer->voxelIncremental && gi && !settings.voxelSunShadows,
+                       renderer->voxelGeneration, gi ? settings.traceDepth : 0);
+        renderer->voxelScheduled = schedule.selected;
+        renderer->voxelPublishedBytes = 0;
+        renderer->voxelCascadeUpdates = {};
+        unsigned changed = 0;
         for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
+            if (!schedule.Active(i)) continue;
             if (i && !farCascades[i - 1]) farCascades[i - 1] = std::make_unique < GLVoxelRendererPass > (renderer);
             auto &pass = i ? *farCascades[i - 1] : *this;
             if (i) {
@@ -538,28 +549,34 @@ namespace Prehistoric {
             pass.RenderVolume(true);
             pass.usesOccluders = true;
             if (!settings.debugView && settings.globalIllumination) pass.RenderVolume(false);
-            relight |= pass.lightingChanged;
+            if (schedule.reset || (gi && pass.lightingChanged) || renderer->voxelUpdate.dirtyCells)
+                changed |= 1u << i;
             renderer->voxelCascadeUpdates[i] = renderer->voxelUpdate;
         }
-        for (unsigned i = snapshot.meta[0]; i < 4; ++i) farCascades[i - 1].reset();
+        for (unsigned i = snapshot.meta[0]; i < MaxVoxelCascades; ++i) farCascades[i - 1].reset();
         renderer->voxelUpdate = renderer->voxelCascadeUpdates[0];
-        if (relight && settings.globalIllumination && !settings.debugView) {
-            ExportCascades(snapshot, bytes);
+        const unsigned work = schedule.Work(changed);
+        if (work && gi) {
+            const bool feedback = schedule.warm && settings.traceDepth > 1;
+            if (!schedule.warm) ExportCascades(snapshot, bytes, changed, 0);
+            else glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
             for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
+                if (!(work & (1u << i))) continue;
                 auto &pass = i ? *farCascades[i - 1] : *this;
                 pass.cache->radiance.reset();
                 pass.globalInjection = true;
                 pass.RenderVolume(false);
             }
-            ExportCascades(snapshot, bytes);
+            if (!feedback) ExportCascades(snapshot, bytes, schedule.warm ? changed : 0, work);
             ScopedGpuTimer bounceTimer(cache->Timer(GpuStage::Propagation));
-            for (int bounce = 1; bounce < settings.traceDepth; ++bounce) {
-                const bool last = bounce + 1 == settings.traceDepth;
+            const int rounds = feedback ? 2 : settings.traceDepth;
+            for (int bounce = 1; bounce < rounds; ++bounce) {
+                const bool last = bounce + 1 == rounds;
                 for (unsigned i = 0; i < snapshot.meta[0]; ++i)
-                    (i ? *farCascades[i - 1] : *this).CascadeBounce(bounce, last);
-                ExportCascades(snapshot, bytes, !last);
+                    if (work & (1u << i)) (i ? *farCascades[i - 1] : *this).CascadeBounce(bounce, last);
+                ExportCascades(snapshot, bytes, feedback ? changed : 0, work, !last);
             }
-        } else if (!settings.globalIllumination || settings.debugView) ExportCascades(snapshot, bytes);
+        } else if (work) ExportCascades(snapshot, bytes, changed, 0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
     }
 
@@ -580,7 +597,7 @@ namespace Prehistoric {
         for (unsigned i = 0; i < 3; ++i) glBindImageTexture(i, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F);
     }
 
-    void GLVoxelRendererPass::ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, bool bounceSource) {
+    void GLVoxelRendererPass::ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, unsigned geometry, unsigned lighting, bool bounceSource) {
         if (!cascadeBuffer) glCreateBuffers(1, &cascadeBuffer);
         if (cascadeBufferBytes != bytes) {
             glNamedBufferData(cascadeBuffer, bytes, nullptr, GL_DYNAMIC_COPY);
@@ -595,14 +612,15 @@ namespace Prehistoric {
             auto copy = [&](GLuint texture, unsigned word, bool integer, unsigned width) {
                 for (unsigned level = 0; width; ++level, width >>= 1) {
                     const size_t size = size_t(width) * width * width * (integer ? 4 : 8);
+                    renderer->voxelPublishedBytes += size;
                     glGetTextureImage(texture, level, integer ? GL_RED_INTEGER : GL_RGBA,
                                       integer ? GL_UNSIGNED_INT : GL_HALF_FLOAT, GLsizei(size),
                                       reinterpret_cast<void *>(size_t(word) * 4));
                     word += unsigned(size / 4);
                 }
             };
-            copy(pass.debugVolume, grid[1], true, grid[0]);
-            if (pass.radianceVolume && settings.globalIllumination && !settings.debugView) {
+            if (geometry & (1u << c)) copy(pass.debugVolume, grid[1], true, grid[0]);
+            if ((lighting & (1u << c)) && pass.radianceVolume) {
                 copy(bounceSource ? pass.bounceVolumes[0] : pass.radianceVolume, grid[2], false, grid[0]);
                 if (settings.directionalMips) {
                     const unsigned chain = VoxelPyramid(grid[0]) - grid[0] * grid[0] * grid[0];
@@ -713,6 +731,9 @@ namespace Prehistoric {
                 for (const auto &[material, objects]: batches)
                     for (uint32_t i = 0; i < buffer->getSubmeshCount(); ++i)
                         for (const auto *object: objects) {
+                            if (renderer->voxelIncremental && !static_cast<MeshVertexBuffer*>(buffer)->IntersectsVolume(
+                                    i, object->getParent()->getWorldTransform().getTransformationMatrix(),
+                                    minimum, settings.extent)) continue;
                             shader->SetSurface(
                                 GLVoxelisationShader::GetSurface(object->ResolveSubmeshMaterial(model, i, material),
                                                                  true));
@@ -892,6 +913,10 @@ namespace Prehistoric {
             compositeShader->SetUniformi("traceStride", stride);
             const auto *main = static_cast<GLRenderer *>(renderer)->getMainPass();
             glBindTextureUnit(0, radianceVolume);
+            renderer->voxelFilterActive = renderer->voxelHardwareFilter;
+            compositeShader->SetUniformi("hardwareFilter", renderer->voxelFilterActive);
+            compositeShader->SetUniformi("directionalMips", settings.directionalMips);
+            if (settings.directionalMips) glBindTextures(9, 6, cache->directionalVolumes);
             glBindTextureUnit(8, debugVolume);
             auto &environment = static_cast<GLRenderer *>(renderer)->getEnvironmentLighting();
             environment.getEnvironmentMap()->Bind(5);
@@ -908,6 +933,8 @@ namespace Prehistoric {
             }
 
             filterShader->Bind(nullptr);
+            filterShader->SetUniformi("hardwareFilter", renderer->voxelFilterActive);
+            filterShader->SetUniformi("directionalMips", settings.directionalMips);
             filterShader->SetUniformi("applyDiffuse", applyDiffuse);
             filterShader->SetUniformi("applySpecular", applySpecular);
             main->getAlbedoRoughnessImage()->Bind(2);

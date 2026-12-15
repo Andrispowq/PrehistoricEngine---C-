@@ -11,6 +11,11 @@ vec4 filteredIndirect(ivec2 pixel, ivec2 size, vec3 position, vec3 normal, int t
     #else
     if (halfResolution && (any(lessThan(uvw, vec3(0))) || any(greaterThanEqual(uvw, vec3(1))))) return vec4(0);
     #endif
+    bool adaptive = vxAdaptive();
+    if (adaptive) {
+        int level = vxCascadeAt(position, 0.0);
+        if (level >= 0) voxelSize = vxCascadeCell(level);
+    }
     vec3 sum = halfResolution ? vec3(0.0) : 4.0 * indirect.rgb;
     float total = halfResolution ? 0.0 : 4.0;
     ivec2 indirectSize = textureSize(indirectImage, 0);
@@ -32,6 +37,13 @@ vec4 filteredIndirect(ivec2 pixel, ivec2 size, vec3 position, vec3 normal, int t
         vec2 pixelDistance = vec2(samplePixel - pixel);
         float spatialWeight = halfResolution ? 1.0 / (1.0 + dot(pixelDistance, pixelDistance))
         : ((x == 0 || y == 0) ? 2.0 : 1.0);
+        if (adaptive) {
+            // Reject parallel layers even where the coarse grid would accept both.
+            float separation = max(abs(dot(normal, offset)), abs(dot(tapNormal, offset)));
+            planeWeight = 1.0 - smoothstep(.015, .12, separation);
+            float radius = dot(pixelDistance, pixelDistance);
+            spatialWeight = exp2(-.5 * radius);
+        }
         float weight = spatialWeight * normalWeight * planeWeight * distanceWeight;
         sum += sampleValue.rgb * weight;
         total += weight;

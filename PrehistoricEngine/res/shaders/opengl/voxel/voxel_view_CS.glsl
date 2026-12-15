@@ -26,6 +26,8 @@ layout(std430, binding = 6) readonly buffer VoxelCascadeData { uint cascadeWords
 #define voxelOcclusionMin volumeMin
 #define voxelOcclusionExtent volumeExtent
 #define VOXEL_SKIP_ZERO_WEIGHT_SAMPLES
+uniform bool hardwareFilter;
+#define VX_NEAR_TEXTURE hardwareFilter
 #include "shared/voxel/cascades.glsl"
 
 const float voxelNearClip = -1.0;
@@ -36,7 +38,7 @@ uint readVoxel(ivec3 cell)
     if (value == 0u) return 0u;
     if (debugCascadeColour > 0)
     {
-        const vec3 colours[4] = vec3[4](vec3(1, .25, .15), vec3(.2, 1, .3), vec3(.2, .5, 1), vec3(1, .4, 1));
+        const vec3 colours[6] = vec3[6](vec3(1, .25, .15), vec3(.2, 1, .3), vec3(.2, .5, 1), vec3(1, .4, 1), vec3(1,.8,.1), vec3(.1,1,1));
         return packUnorm4x8(vec4(colours[debugCascadeColour - 1], 1));
     }
     return packUnorm4x8(vec4(pow(unpackUnorm4x8(value).rgb, vec3(1.0 / 2.2)), 1));

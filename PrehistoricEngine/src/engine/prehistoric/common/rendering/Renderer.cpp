@@ -16,6 +16,19 @@
 #include "prehistoric/application/Application.h"
 
 namespace Prehistoric {
+    void Renderer::SetVoxelPreset(int preset) {
+        voxelPreset = std::clamp(preset, 0, 3);
+        static constexpr float widths[] = {256, 32, 48, 128};
+        voxelIncremental = voxelHardwareFilter = voxelPreset != 0;
+        voxelCascadeCount = voxelPreset >= 2 ? MaxVoxelCascades : 4;
+        voxelDebugCascade = 0;
+        voxelFollowCamera = true;
+        ++voxelGeneration;
+        SetVoxelVolume(camera->getPosition(), widths[voxelPreset]);
+        ConfigureVoxelGrid(voxelPreset == 1 || voxelPreset == 2 ? 64 : 128, voxelPreset ? 2 : 4);
+        ResetTemporalHistory();
+    }
+
     void Renderer::UpdateVoxelFollow(unsigned resolution) {
         voxelUpdate = {};
         if (!voxelFollowCamera || !resolution) return;

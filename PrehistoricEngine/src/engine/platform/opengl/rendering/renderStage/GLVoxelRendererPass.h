@@ -61,11 +61,12 @@ namespace Prehistoric {
         void BindWaterLighting(const GLShader &shader) const;
 
     private:
-        std::array<std::unique_ptr<GLVoxelRendererPass>, 3> farCascades;
+        VoxelSchedule schedule;
+        std::array<std::unique_ptr<GLVoxelRendererPass>, MaxVoxelCascades - 1> farCascades;
         GLuint cascadeBuffer = 0;
         size_t cascadeBufferBytes = 0;
 
-        void ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, bool bounceSource = false);
+        void ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, unsigned geometry, unsigned lighting, bool bounceSource = false);
 
         bool deferBounces = false, lightingChanged = false, globalInjection = false;
 

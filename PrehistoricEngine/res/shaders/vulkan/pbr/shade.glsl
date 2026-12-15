@@ -95,6 +95,7 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
         inside(origin))
     {
         float weight = voxelReflectionWeight(metallic, roughness, voxelOptions.y);
+        if (vxAdaptive()) weight *= mix(1.0 - smoothstep(.45, .65, roughness), 1.0, metallic);
         if (screen.a < 1.0 && weight > 0.0 && voxelOptions.x > 0.0)
         {
             vec4 reflected = traceReflection(origin, N, R, roughness);

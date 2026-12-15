@@ -21,6 +21,7 @@ layout(binding = 2) uniform samplerCube coneEnvironment;
 #include "../../shared/voxel/voxel_surface.glsl"
 #include "../../shared/voxel/shadow.glsl"
 layout(std430, binding = 3) readonly buffer CascadeData { uint cascadeWords[]; };
+#define VX_PROPAGATION
 #define CASCADE_ENVIRONMENT
 #include "../../shared/voxel/cascades.glsl"
 #undef traceHemisphere

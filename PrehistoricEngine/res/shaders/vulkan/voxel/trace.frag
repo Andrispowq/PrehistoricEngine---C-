@@ -17,6 +17,9 @@ layout(set = 1, binding = 1) uniform samplerCube coneEnvironment;
 const bool useEnvironment = true;
 #include "grid.glsl"
 #include "../../shared/voxel/voxel_cones.glsl"
+#ifdef VOXEL_TEXTURE_SAMPLING
+#define VX_NEAR_TEXTURE true
+#endif
 #define CASCADE_ENVIRONMENT
 #define cascadeWords cells
 #define VOXEL_SKIP_ZERO_WEIGHT_SAMPLES

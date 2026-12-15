@@ -23,6 +23,7 @@ foreach (relative IN LISTS runtime_inputs)
     add_custom_command(OUTPUT "${output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${resource_source}/${relative}" "${output}"
+            COMMAND "${CMAKE_COMMAND}" -E touch_nocreate "${output}"
             DEPENDS "${resource_source}/${relative}" VERBATIM)
     list(APPEND runtime_outputs "${output}")
 endforeach ()

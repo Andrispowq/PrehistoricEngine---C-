@@ -29,6 +29,7 @@ namespace FPS
         Rendering().ChangeCamera(std::make_unique<ScriptableCamera>(Vector3f(), fov));
         ImGui::GetIO().IniFilename = nullptr;
         Load("res/world/Foundry.json");
+        Rendering().getRenderer()->SetVoxelPreset(1);
     }
 
     void GameLayer::Load(const std::string& path)
@@ -194,6 +195,10 @@ namespace FPS
                     Rendering().getRenderer()->ResetTemporalHistory();
             }
             else ImGui::TextDisabled("VXGI unavailable on this device");
+            auto* renderer = Rendering().getRenderer();
+            int preset = renderer->voxelPreset;
+            if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, 4))
+                renderer->SetVoxelPreset(preset);
             ImGui::Checkbox("Physics overlay (F3)", &showPhysics);
             ImGui::Checkbox("Impact diagnostics", &diagnostics);
             ImGui::SliderFloat("Motion", &practice->motion, 0, 1);
