@@ -9,6 +9,7 @@
 
 #include "platform/vulkan/rendering/command/VKCommandPool.h"
 #include "platform/vulkan/rendering/renderpass/VKRenderpass.h"
+#include "platform/vulkan/rendering/VKVoxelView.h"
 
 namespace Prehistoric {
     class VKShader;
@@ -52,7 +53,7 @@ namespace Prehistoric {
             voxelHalfResolution = voxelDirectional = true;
         }
         int voxelResolution = 128, voxelBounces = 4;
-        double voxelMilliseconds[6]{-1, -1, -1, -1, -1, -1};
+        std::array<double, VKVoxelView::TimingCount> voxelMilliseconds{};
         float voxelStrength = 1.0f;
 
         VkBuffer GetVoxelBuffer() const;

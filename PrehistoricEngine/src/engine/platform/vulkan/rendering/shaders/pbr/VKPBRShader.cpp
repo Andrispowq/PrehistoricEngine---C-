@@ -138,8 +138,9 @@ namespace Prehistoric {
             SetUniformi("voxelSettings", vk->voxelHalfResolution ? 2 : 1, 32);
             SetUniformi("voxelSettings", int(vk->voxelGI), 36);
             const auto &ao = vk->ambientOcclusion;
-            SetUniform("voxelSettings",
-                       Vector4f(ao.radius, ao.active() ? ao.strength : 0.0f, float(vk->screenSpaceReflections), 0), 48);
+            const bool reuseVisibility = vk->voxelGI && vk->screenSpaceReflections && vk->GetSampleCount() == 1;
+            SetUniform("voxelSettings", Vector4f(ao.radius, ao.active() ? ao.strength : 0.0f,
+                                               float(vk->screenSpaceReflections), float(reuseVisibility)), 48);
             auto buffer = vk->GetVoxelBuffer();
             auto *fallback = descriptorPool->getUniform("voxelGrid", 0)->getBuffer();
             VkDescriptorBufferInfo grid{buffer ? buffer : fallback->getBuffer(), 0, VK_WHOLE_SIZE};

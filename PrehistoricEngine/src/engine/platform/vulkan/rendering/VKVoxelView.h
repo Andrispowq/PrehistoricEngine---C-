@@ -2,7 +2,7 @@
 
 #include "platform/vulkan/buffer/VKBuffer.h"
 #include <array>
-#include "prehistoric/common/rendering/VoxelScroll.h"
+#include "prehistoric/common/rendering/VoxelCascades.h"
 #include "prehistoric/common/rendering/TerrainVoxel.h"
 
 namespace Prehistoric {
@@ -30,8 +30,8 @@ namespace Prehistoric {
 
         void CascadeBounce(VkCommandBuffer cmd, int bounce, bool last);
 
-
-        bool FilterNearGrid(VkCommandBuffer cmd, bool enable, bool dirty);
+        bool FilterCascades(VkCommandBuffer cmd, bool enable, unsigned work, unsigned count,
+                            const std::array<VkBuffer, MaxVoxelCascades>& sources);
         std::unique_ptr<VKVoxelTextures> textures;
         bool uploaded = false, unavailable = false;
         VkDescriptorSet GridSet() const { return viewInputs; }
@@ -44,10 +44,14 @@ namespace Prehistoric {
             Mips,
             Trace,
             Shading,
+            Receivers,
+            FilterUpload,
+            CascadeUpdate,
             TimingCount
         };
 
         void Mark(VkCommandBuffer cmd, Timing stage, bool end);
+        void StartTimings(VkCommandBuffer cmd, VKRenderer& renderer);
 
         static size_t GridBytes(unsigned resolution, bool lighting);
 
@@ -94,7 +98,6 @@ namespace Prehistoric {
         uint64_t timestampMask = 0;
         bool recorded[TimingCount]{};
 
-        void StartTimings(VkCommandBuffer cmd, VKRenderer &renderer);
 
         void ScrollGeometry(VkCommandBuffer cmd, const VoxelScroll &scroll);
 

@@ -19,6 +19,9 @@ const bool useEnvironment = true;
 #include "../../shared/voxel/voxel_cones.glsl"
 #ifdef VOXEL_TEXTURE_SAMPLING
 #define VX_NEAR_TEXTURE true
+#define VX_FAR_TEXTURE true
+layout(set = 1, binding = 9) uniform sampler3D farRadiance;
+layout(set = 1, binding = 10) uniform sampler3D farDirectional;
 #endif
 #define CASCADE_ENVIRONMENT
 #define cascadeWords cells

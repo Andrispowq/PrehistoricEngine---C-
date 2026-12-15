@@ -65,6 +65,10 @@ namespace Prehistoric {
 
     inline uint32_t VoxelPyramid(unsigned n) { return (8u * n * n * n - 1u) / 7u; }
 
+    inline size_t VoxelFilterBytes(unsigned resolution) {
+        return 8ull * (VoxelPyramid(resolution) + 6 * VoxelPyramid(resolution / 2));
+    }
+
     inline size_t MakeVoxelCascades(VoxelCascadeSnapshot &snapshot, unsigned nearResolution,
                                     unsigned count, const std::array<float, 3> &center,
                                     float width, bool directional) {

@@ -27,7 +27,7 @@ namespace Prehistoric {
     }
 
     void VKVoxelView::Mark(VkCommandBuffer cmd, Timing stage, bool end) {
-        if (!timers) return;
+        if (!timers || !reportTimings) return;
         if (!end && recorded[stage]) {
             vkCmdResetQueryPool(cmd, timers, 2 * stage, 2);
             recorded[stage] = false;
@@ -36,13 +36,15 @@ namespace Prehistoric {
         if (end) recorded[stage] = true;
     }
 
-    void VKVoxelView::StartTimings(VkCommandBuffer cmd, VKRenderer &renderer) {
-        if (!timers) return;
+    void VKVoxelView::StartTimings(VkCommandBuffer cmd, VKRenderer& renderer)
+    {
+        if (!timers || !reportTimings) return;
         for (int i = 0; i < TimingCount; ++i) {
+            renderer.voxelMilliseconds[i] = -1;
             if (!recorded[i]) continue;
             uint64_t timestamps[2]{};
             if (vkGetQueryPoolResults(device, timers, 2 * i, 2, sizeof(timestamps), timestamps, sizeof(uint64_t),
-                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && reportTimings)
+                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
                 renderer.voxelMilliseconds[i] = double((timestamps[1] - timestamps[0]) & timestampMask) * timestampMs;
             recorded[i] = false;
         }
@@ -79,7 +81,7 @@ namespace Prehistoric {
                               VkDescriptorSetLayout &set,
                               VkPipelineLayout &pipeline, bool cascadeInput = false) {
                 const uint32_t count = buffers + images + unsigned(cascadeInput);
-                VkDescriptorSetLayoutBinding bindings[9]{};
+                VkDescriptorSetLayoutBinding bindings[11]{};
                 for (uint32_t i = 0; i < count; ++i)
                     bindings[i] = {
                         i,
@@ -100,7 +102,7 @@ namespace Prehistoric {
                 CheckVoxel(vkCreatePipelineLayout(device, &create, nullptr, &pipeline));
             };
             layout(VK_SHADER_STAGE_COMPUTE_BIT, 3, 2, sizeof(Surface), bakeSet, bakeLayout);
-            layout(VK_SHADER_STAGE_FRAGMENT_BIT, 1, lighting ? 8 : 0, 84, viewSet, viewLayout);
+            layout(VK_SHADER_STAGE_FRAGMENT_BIT, 1, lighting ? 10 : 0, 84, viewSet, viewLayout);
             auto compute = [&](const char *path, VkPipelineLayout layout, VkPipeline &out) {
                 auto code = ResourceLoader::LoadShaderVK(path);
                 VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -283,7 +285,7 @@ namespace Prehistoric {
                 {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * count + 3 + 2 * uint32_t(terrains.size())},
                 {
                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                    2 * count + 10 + 12 * uint32_t(terrains.size())
+                    2 * count + 12 + 12 * uint32_t(terrains.size())
                 }
             };
             VkDescriptorPoolCreateInfo create{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -459,7 +461,7 @@ namespace Prehistoric {
         const auto width = renderer.voxelExtent;
         const auto min = renderer.voxelCenter - Vector3f(width * 0.5f);
         const Vec4 grid{min.x, min.y, min.z, width};
-        if (!globalInjection) StartTimings(cmd, renderer);
+        if (!deferBounces) StartTimings(cmd, renderer);
         auto draws = Collect(renderer, grid);
         auto terrains = CollectTerrainVoxels(renderer, grid, resolution, lighting);
         const bool sameGeometry = pool && previous == draws && previousTerrains == terrains;
@@ -630,7 +632,14 @@ namespace Prehistoric {
         for (int level = 1; (resolution >> level) > 0; ++level) dispatch(2, level);
     }
 
-    bool VKVoxelView::FilterNearGrid(VkCommandBuffer cmd, bool enable, bool dirty) {
+    bool VKVoxelView::FilterCascades(VkCommandBuffer cmd, bool enable, unsigned work, unsigned count,
+                                     const std::array<VkBuffer, MaxVoxelCascades>& sources)
+    {
+        if (textures && textures->CascadeCount() != count)
+        {
+            textures.reset();
+            uploaded = false;
+        }
         if (!enable || unavailable) {
             uploaded = false;
             return false;
@@ -638,15 +647,15 @@ namespace Prehistoric {
         if (!textures) {
             auto candidate = std::make_unique<VKVoxelTextures>();
             try {
-                unavailable = !candidate->Init(*gpu, resolution);
+                unavailable = !candidate->Init(*gpu, resolution, count);
             } catch (const std::runtime_error&) {
                 unavailable = true;
             }
             if (unavailable) return false;
             textures = std::move(candidate);
         }
-        if (!uploaded || dirty) {
-            textures->Upload(cmd, Buffer(), resolution);
+        if (!uploaded || work) {
+            textures->Upload(cmd, sources, resolution, uploaded ? work : (1u << count) - 1);
             uploaded = true;
         }
         textures->Bind(viewInputs);

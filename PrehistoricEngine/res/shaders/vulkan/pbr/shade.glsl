@@ -52,6 +52,21 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
         Lo = visibility * directPbrLight(N, V, sunDirection.xyz, F0, albedoColour, metallic, roughness, sunRadiance.rgb);
     }
 
+    const int maskLights = 10;
+    int blocked = 0;
+    #ifndef VOXEL_RECEIVER
+    bool reuseVisibility = aoSettings.w > 0.0 && waterView.eyeAndCapture.w == 0.0 && numberOfLights > 0;
+    if (reuseVisibility)
+    {
+        ivec2 pixel = ivec2(gl_FragCoord.xy);
+        blocked = int(texelFetch(screenRadiance, pixel, 0).a) - 1;
+        vec3 receiver = texelFetch(positionMetallic, pixel, 0).xyz;
+        vec3 normal = texelFetch(normals, pixel, 0).xyz;
+        reuseVisibility = blocked >= 0 && packHalf2x16(receiver.xy) == packHalf2x16(position_FS.xy) &&
+            packHalf2x16(vec2(receiver.z, normal.x)) == packHalf2x16(vec2(position_FS.z, N.x)) &&
+            packHalf2x16(normal.yz) == packHalf2x16(N.yz);
+    }
+    #endif
     // reflectance equation
 	for(int i = 0; i < numberOfLights; ++i)
     {
@@ -59,11 +74,26 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
         vec3 L = normalize(lights.position[i].xyz - position_FS);
 
         float dist = length(lights.position[i].xyz - position_FS);
-        if (dist > lights.intensity[i].g) continue;
+        if (dist > lights.intensity[i].g || dot(N, L) <= 0.0) continue;
         float attenuation = 1 / pow(dist, 2);
         vec3 radiance = lights.colour[i].rgb * lights.intensity[i].r * attenuation;
 
-        if (traceOptions.y != 0) radiance *= voxelVisibility(position_FS, N, L, dist);
+        if (traceOptions.y != 0)
+        {
+            #ifdef LIT_RECEIVER
+            if (voxelVisibility(position_FS, N, L, dist) == 0.0)
+            {
+                if (i < maskLights) blocked |= 1 << i;
+                continue;
+            }
+            #else
+            if (reuseVisibility && i < maskLights)
+            {
+                if ((blocked & (1 << i)) != 0) continue;
+            }
+            else if (voxelVisibility(position_FS, N, L, dist) == 0.0) continue;
+            #endif
+        }
         Lo += directPbrLight(N, V, L, F0, albedoColour, metallic, roughness, radiance);
     }
 
@@ -118,5 +148,8 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
 	vec3 emissive = clamp(albedoColour, vec3(0.05), vec3(1.0)) * emission * emissionFactor;
 
 	outColour = vec4(ambient + Lo + emissive, 1);
+    #ifdef LIT_RECEIVER
+    outColour.a = float(blocked + 1);
+    #endif
 	outBloom = vec4(emissive, 0);
 }

@@ -667,12 +667,14 @@ rays use occupancy traversal. Reference mode publishes direct lighting across
 all levels before synchronous propagation. Incremental mode checks near coverage
 and one rotating distant grid per frame. A warm update reads previous world-space
 radiance, then publishes changed chains in a packed snapshot. Voxel sun shadows
-force synchronous updates. OpenGL reuses its existing textures for near filtering.
-Vulkan uploads the near grid for diffuse tracing. Propagation uses packed data.
+force synchronous updates. OpenGL reuses its existing near textures and Vulkan
+uploads the near grid for diffuse tracing. Both backends cache updated distant
+radiance in two 3D textures when cascade filtering is enabled. Each distant grid
+adds about 4 MiB. Propagation and occupancy traversal use the packed snapshot.
 Stationary lighting reuses the snapshot after deferred updates settle.
 Existing mesh voxelisation
 samples projected pixel centres, so sub-voxel details can disappear at coarse
-levels; fully conservative mesh coverage remains a separate improvement.
+levels. Fully conservative mesh coverage remains a separate improvement.
 
 **F8** and **Render Settings → Voxel GI** expose cascade count, selected debug level,
 optional debug colours, storage estimates and per-level geometry update counters.

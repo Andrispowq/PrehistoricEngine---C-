@@ -21,7 +21,7 @@ namespace Prehistoric {
         if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, 4))
             renderer.SetVoxelPreset(preset);
         if (ImGui::Checkbox("Stagger distant GI", &renderer.voxelIncremental) |
-            ImGui::Checkbox("Near texture filtering", &renderer.voxelHardwareFilter)) {
+            ImGui::Checkbox("Cascade texture filtering", &renderer.voxelHardwareFilter)) {
             ++renderer.voxelGeneration;
             renderer.ResetTemporalHistory();
         }
@@ -230,7 +230,8 @@ namespace Prehistoric {
                 const char *labels[] = {
                     "Near geometry / occluders", "Near injection", "All cascade bounces / copies", "Near initial mips",
                     "Cone tracing",
-                    "Shading / composite"
+                    "Shading / composite", vk ? "Receiver shading" : "Screen reflections",
+                    "Cascade texture upload", "Cascade update (includes bounces)"
                 };
                 for (unsigned i = 0; i < std::size(labels); ++i) {
                     const double ms = vk

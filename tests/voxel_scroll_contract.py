@@ -43,4 +43,15 @@ with tempfile.TemporaryDirectory(prefix='voxel-scroll-shaders-') as directory:
         assert block[-1]['offset'] == (16 if source == 'scroll.comp' else 112)
         if source == 'scroll.comp':
             assert {buffer['binding'] for buffer in interface['ssbos']} == {0, 1}
-print('Voxel scroll ABI, geometry and injection shaders passed.')
+    for filtered in (False, True):
+        output = work / 'trace.spv'
+        defines = ['-DVOXEL_TEXTURE_SAMPLING'] if filtered else []
+        subprocess.run(['glslc', '--target-env=vulkan1.1', *defines, SHADERS / 'vulkan/voxel/trace.frag',
+                        '-o', output], check=True)
+        subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', output], check=True)
+        interface = json.loads(subprocess.check_output(['spirv-cross', output, '--reflect']))
+        volumes = {item['binding']: item['name'] for item in interface['textures'] if item['set'] == 1}
+        assert set(volumes) == (set(range(1, 11)) if filtered else {1})
+        if filtered:
+            assert volumes[9] == 'farRadiance' and volumes[10] == 'farDirectional'
+print('Voxel scroll ABI, geometry, injection and diffuse trace shaders passed.')

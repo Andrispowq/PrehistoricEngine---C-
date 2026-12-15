@@ -65,8 +65,29 @@ vec4 vxCascadeDirectional(int c, vec3 p, vec3 ray, int level)
     w.y * vxCascadeLevel(c, p, level, ray.y >= 0 ? 2 : 3) +
     w.z * vxCascadeLevel(c, p, level, ray.z >= 0 ? 4 : 5);
 }
+#ifdef VX_FAR_TEXTURE
+vec4 vxAtlasLevel(int cascade, vec3 local, vec3 ray, int level)
+{
+    float halfTexel = 0.5 / float(64 >> level);
+    local.z = clamp(local.z, halfTexel, 1.0 - halfTexel);
+    float layer = float(cascade - 1);
+    float layers = float(vxCascadeCount() - 1);
+    if (level == 0 || !directionalMips)
+        return textureLod(farRadiance, vec3(local.xy, (layer + local.z) / layers), float(level));
+    vec3 faces = vec3(0, 2, 4) + vec3(lessThan(ray, vec3(0)));
+    vec3 depth = (layer * 6.0 + faces + local.z) / (6.0 * layers);
+    vec3 weight = ray * ray;
+    float mip = float(level - 1);
+    return weight.x * textureLod(farDirectional, vec3(local.xy, depth.x), mip) +
+           weight.y * textureLod(farDirectional, vec3(local.xy, depth.y), mip) +
+           weight.z * textureLod(farDirectional, vec3(local.xy, depth.z), mip);
+}
+#endif
 vec4 vxCascadeSample(int c, vec3 p, vec3 ray, float diameter)
 {
+    #ifdef VX_COUNT_SAMPLES
+    ++vxSamples[min(c, 2)];
+    #endif
     float lod = clamp(log2(max(1.0, diameter / vxCascadeCell(c))), 0.0, float(findMSB(vxCascadeGrid(c).x)));
     #ifdef VX_NEAR_TEXTURE
     if (c == 0 && VX_NEAR_TEXTURE) {
@@ -80,6 +101,16 @@ vec4 vxCascadeSample(int c, vec3 p, vec3 ray, float diameter)
     if (vxAdaptive()) return vxCascadeLevel(c, p, int(lod + .5), -1);
     #endif
     int low = int(lod), high = min(low + 1, findMSB(vxCascadeGrid(c).x));
+    #ifdef VX_FAR_TEXTURE
+    if (c > 0 && VX_FAR_TEXTURE)
+    {
+        vec4 bounds = vxCascadeBounds(c);
+        vec3 local = (p - bounds.xyz) / bounds.w;
+        vec4 value = vxAtlasLevel(c, local, ray, low);
+        if (fract(lod) == 0.0 || low == high) return value;
+        return mix(value, vxAtlasLevel(c, local, ray, high), fract(lod));
+    }
+    #endif
     vec4 lower = vxCascadeDirectional(c, p, ray, low);
     float fraction = fract(lod);
     if (fraction == 0.0 || low == high) return lower;
@@ -170,9 +201,12 @@ vec4 vxCascadeTrace(vec3 position, vec3 normal, vec3 direction, float slope)
         vec3 origin = position + normal * (0.8 * cell);
         float t = 0.7 * cell;
         vec4 integrated = vec4(0);
-        for (int i = 0; i < 24 && integrated.a < .99; ++i) {
+        vec4 outer = vxCascadeBounds(vxCascadeCount() - 1);
+        vec3 safeRay = mix(direction, vec3(1e-20), equal(direction, vec3(0)));
+        vec2 interval = vxCascadeIntersection(origin, safeRay, outer);
+        if (t < interval.x) return integrated;
+        for (int i = 0; i < 24 && t < interval.y && integrated.a < .99; ++i) {
             vec3 p = origin + direction * t;
-            if (!vxCascadeContains(vxCascadeCount() - 1, p)) break;
             float diameter = max(cell, slope * t);
             integrated += (1.0 - integrated.a) * vxCascadeSampleBlended(p, direction, diameter);
             t += diameter;

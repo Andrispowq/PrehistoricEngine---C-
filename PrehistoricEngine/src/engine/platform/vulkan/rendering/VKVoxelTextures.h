@@ -4,7 +4,6 @@
 #include "prehistoric/common/rendering/VoxelCascades.h"
 
 namespace Prehistoric {
-    // Near-grid cache only. Far grids and propagation read the packed snapshot.
     class VKVoxelTextures {
         struct Chain {
             VkImage image{};
@@ -12,18 +11,21 @@ namespace Prehistoric {
             VkDeviceMemory memory{};
             uint32_t levels = 0;
         };
-        std::array<Chain, 7> chains{};
+        static constexpr unsigned nearChains = 7, chainCount = nearChains + 2;
+        std::array<Chain, chainCount> chains{};
+        unsigned cascades = 0;
         VkSampler sampler{};
         VkDevice device{};
         bool ready = false;
         static constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
 
-        void Create(VKDevice& gpu, Chain& chain, uint32_t size) {
+        void Create(VKDevice& gpu, Chain& chain, uint32_t size, uint32_t layers = 1)
+        {
             for (auto n = size; n; n >>= 1) ++chain.levels;
             VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             image.imageType = VK_IMAGE_TYPE_3D;
             image.format = format;
-            image.extent = {size, size, size};
+            image.extent = {size, size, size * layers};
             image.mipLevels = chain.levels;
             image.arrayLayers = 1;
             image.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -61,7 +63,10 @@ namespace Prehistoric {
             vkDestroySampler(device, sampler, nullptr);
         }
 
-        bool Init(VKDevice& gpu, uint32_t size) {
+        unsigned CascadeCount() const { return cascades; }
+
+        bool Init(VKDevice& gpu, uint32_t size, unsigned count)
+        {
             device = gpu.getDevice();
             VkFormatProperties properties{};
             vkGetPhysicalDeviceFormatProperties(gpu.getPhysicalDevice(), format, &properties);
@@ -73,14 +78,23 @@ namespace Prehistoric {
             info.maxLod = 16;
             info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
             if (vkCreateSampler(device, &info, nullptr, &sampler) != VK_SUCCESS) return false;
-            for (unsigned i = 0; i < chains.size(); ++i) Create(gpu, chains[i], i ? size / 2 : size);
+            cascades = count;
+            for (unsigned i = 0; i < nearChains; ++i) Create(gpu, chains[i], i ? size / 2 : size);
+            if (count > 1)
+            {
+                Create(gpu, chains[nearChains], 64, count - 1);
+                Create(gpu, chains[nearChains + 1], 32, 6 * (count - 1));
+            }
             return true;
         }
 
         void Bind(VkDescriptorSet set) const {
-            std::array<VkDescriptorImageInfo, 7> inputs{};
-            for (unsigned i = 0; i < chains.size(); ++i)
-                inputs[i] = {sampler, chains[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            std::array<VkDescriptorImageInfo, chainCount> inputs{};
+            for (unsigned index = 0; index < chains.size(); ++index)
+            {
+                auto view = chains[index].view ? chains[index].view : chains[0].view;
+                inputs[index] = {sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            }
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = set;
             write.dstBinding = 2;
@@ -90,44 +104,70 @@ namespace Prehistoric {
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
 
-        void Upload(VkCommandBuffer cmd, VkBuffer source, uint32_t n) {
-            std::array<VkImageMemoryBarrier, 7> barriers{};
-            for (unsigned i = 0; i < chains.size(); ++i) {
-                auto& b = barriers[i];
-                b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                b.image = chains[i].image;
-                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, chains[i].levels, 0, 1};
-                b.oldLayout = ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-                b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                b.srcAccessMask = ready ? VK_ACCESS_SHADER_READ_BIT : 0;
-                b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        void Upload(VkCommandBuffer cmd, const std::array<VkBuffer, MaxVoxelCascades>& sources,
+                    unsigned resolution, unsigned work)
+        {
+            std::array<VkImageMemoryBarrier, chainCount> barriers{};
+            unsigned barrierCount = 0;
+            for (unsigned index = 0; index < chains.size(); ++index)
+            {
+                const bool dirty = index < nearChains ? (work & 1u) != 0 : (work >> 1) != 0;
+                if (!dirty) continue;
+                auto& barrier = barriers[barrierCount++];
+                barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                barrier.image = chains[index].image;
+                barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, chains[index].levels, 0, 1};
+                barrier.oldLayout = ready ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+                barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                barrier.srcAccessMask = ready ? VK_ACCESS_SHADER_READ_BIT : 0;
+                barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             }
             VkMemoryBarrier sourceReady{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             sourceReady.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
             sourceReady.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                 1, &sourceReady, 0, nullptr, uint32_t(barriers.size()), barriers.data());
-            VkDeviceSize offset = ((VoxelPyramid(n) + 2 * n*n*n + 1) & ~1u) * 4ull;
-            for (unsigned i = 0; i < chains.size(); ++i) {
-                std::array<VkBufferImageCopy, 16> copies{};
-                auto width = i ? n / 2 : n;
-                for (unsigned level = 0; level < chains[i].levels; ++level, width >>= 1) {
-                    copies[level].bufferOffset = offset;
-                    copies[level].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
-                    copies[level].imageExtent = {width, width, width};
-                    offset += 8ull * width * width * width;
+                                 1, &sourceReady, 0, nullptr, barrierCount, barriers.data());
+            for (unsigned cascade = 0; cascade < cascades; ++cascade)
+            {
+                if (!(work & (1u << cascade))) continue;
+                const unsigned size = cascade ? 64 : resolution;
+                VkDeviceSize offset = ((VoxelPyramid(size) + 2 * size * size * size + 1) & ~1u) * 4ull;
+                for (unsigned index = 0; index < (cascade ? 2u : nearChains); ++index)
+                {
+                    const auto& chain = chains[cascade ? nearChains + index : index];
+                    constexpr unsigned directionalFaces = 6, farDirectionalLevels = 6;
+                    const unsigned faces = cascade && index ? directionalFaces : 1;
+                    std::array<VkBufferImageCopy, directionalFaces * farDirectionalLevels> copies{};
+                    unsigned regions = 0;
+                    for (unsigned face = 0; face < faces; ++face)
+                    {
+                        const unsigned layer = cascade ? (cascade - 1) * faces + face : 0;
+                        unsigned width = index ? size / 2 : size;
+                        for (unsigned level = 0; level < chain.levels; ++level, width >>= 1)
+                        {
+                            auto& copy = copies[regions++];
+                            copy.bufferOffset = offset;
+                            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+                            copy.imageOffset.z = int32_t(layer * width);
+                            copy.imageExtent = {width, width, width};
+                            offset += 8ull * width * width * width;
+                        }
+                    }
+                    vkCmdCopyBufferToImage(cmd, sources[cascade], chain.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                           regions, copies.data());
                 }
-                vkCmdCopyBufferToImage(cmd, source, chains[i].image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                       chains[i].levels, copies.data());
-                auto& b = barriers[i];
-                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            }
+            for (unsigned index = 0; index < barrierCount; ++index)
+            {
+                auto& barrier = barriers[index];
+                barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             }
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-                                 0, nullptr, 0, nullptr, uint32_t(barriers.size()), barriers.data());
+                                 0, nullptr, 0, nullptr, barrierCount, barriers.data());
             ready = true;
         }
     };

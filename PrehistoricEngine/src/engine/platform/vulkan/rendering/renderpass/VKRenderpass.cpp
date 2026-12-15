@@ -932,6 +932,8 @@ namespace Prehistoric {
     }
 
     void VKRenderpass::PrepareVoxelCascades(VkCommandBuffer cmd, VKRenderer &renderer) {
+        voxelPass->StartTimings(cmd, renderer);
+        voxelPass->Mark(cmd, VKVoxelView::CascadeUpdate, false);
         const auto center = renderer.voxelCenter;
         const auto width = renderer.voxelExtent;
         auto barrier = [&](VkAccessFlags source, VkAccessFlags destination) {
@@ -1010,12 +1012,17 @@ namespace Prehistoric {
         renderer.voxelCenter = center;
         renderer.voxelExtent = width;
         renderer.voxelUpdate = renderer.voxelCascadeUpdates[0];
-        filteredTrace = voxelPass->FilterNearGrid(cmd, renderer.voxelGI && renderer.voxelHardwareFilter &&
-                                                renderer.voxelResolution <= 128, (work & 1u) != 0);
+        voxelPass->Mark(cmd, VKVoxelView::CascadeUpdate, true);
+        voxelPass->Mark(cmd, VKVoxelView::FilterUpload, false);
+        std::array<VkBuffer, MaxVoxelCascades> sources{voxelPass->Buffer()};
+        const unsigned count = cascadeSnapshot.meta[0];
+        for (unsigned index = 1; index < count; ++index) sources[index] = farVoxels[index - 1]->Buffer();
+        const bool filter = renderer.voxelGI && renderer.voxelHardwareFilter && renderer.voxelResolution <= 128;
+        filteredTrace = voxelPass->FilterCascades(cmd, filter, work, count, sources);
         renderer.voxelFilterActive = filteredTrace;
+        voxelPass->Mark(cmd, VKVoxelView::FilterUpload, true);
         if (voxelPass->textures) {
-            const auto n = renderer.voxelResolution;
-            renderer.voxelCascadeBytes += 8ull * (VoxelPyramid(n) + 6 * VoxelPyramid(n / 2));
+            renderer.voxelCascadeBytes += VoxelFilterBytes(renderer.voxelResolution) + (count - 1) * VoxelFilterBytes(64);
         }
         barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
         VkDescriptorBufferInfo grid{cascadeBuffer->getBuffer(), 0, cascadeBuffer->getSize()};

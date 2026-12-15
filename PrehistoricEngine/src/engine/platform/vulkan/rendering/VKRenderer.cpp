@@ -24,6 +24,7 @@
 namespace Prehistoric {
     VKRenderer::VKRenderer(Window *window, Camera *camera, AssembledAssetManager *manager)
         : Renderer(window, camera, manager), commandPool(nullptr), renderpass(nullptr) {
+        voxelMilliseconds.fill(-1);
         VKContext *context = (VKContext *) window->getContext();
         VKSwapchain *swapchain = (VKSwapchain *) window->getSwapchain();
 
@@ -198,7 +199,7 @@ namespace Prehistoric {
         const auto snapshotBytes = MakeVoxelCascades(snapshot, size, voxelCascadeCount, {0, 0, 0}, voxelExtent,
                                                      voxelDirectional);
         auto bytes = snapshotBytes + VKVoxelView::GridBytes(size, true);
-        if (size <= 128) bytes += 8ull * (VoxelPyramid(size) + 6 * VoxelPyramid(size / 2));
+        if (size <= 128) bytes += VoxelFilterBytes(size) + (snapshot.meta[0] - 1) * VoxelFilterBytes(64);
         bytes += (snapshot.meta[0] - 1) * VKVoxelView::GridBytes(64, true);
         return snapshotBytes <= properties.limits.maxStorageBufferRange &&
                VKVoxelView::GridBytes(size, true) <= properties.limits.maxStorageBufferRange &&
@@ -258,9 +259,12 @@ namespace Prehistoric {
             renderpass->PrepareVoxelCascades(buffer->getCommandBuffer(), *this);
         shadows->Record(*this, buffer);
         if (needReceivers) {
+            auto* timers = voxelGI ? &renderpass->Voxels(voxelResolution, true) : nullptr;
+            if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, false);
             renderpass->BeginVoxelReceivers(buffer, screenSpaceReflections);
             ProcessDraws(buffer, nullptr, true);
             vkCmdEndRenderPass(buffer->getCommandBuffer());
+            if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, true);
             if (screenSpaceReflections) renderpass->BoundReflectionDepth(buffer, *this);
             if (voxelGI) renderpass->TraceVoxelScreen(buffer, *this);
         }

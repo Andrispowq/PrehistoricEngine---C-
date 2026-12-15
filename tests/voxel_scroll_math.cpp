@@ -29,6 +29,11 @@ int main() {
     assert(snapshot.bounds[0][3] == 256 && snapshot.bounds[3][3] == 2048);
     assert(snapshot.bounds[0][0] == -128 && snapshot.bounds[3][0] == -1024);
     assert(bytes > 0 && snapshot.grids[3][3] * 4 < bytes);
+    for (unsigned index = 0; index < snapshot.meta[0]; ++index) {
+        const auto& grid = snapshot.grids[index];
+        const auto end = index + 1 == snapshot.meta[0] ? bytes : snapshot.grids[index + 1][1] * 4ull;
+        assert(end - grid[2] * 4ull == VoxelFilterBytes(grid[0]));
+    }
     auto previous = snapshot;
     MakeVoxelCascades(snapshot, 128, 4, {2, 0, 0}, 256, false);
     assert(snapshot.bounds[0][0] == previous.bounds[0][0] + 2);

@@ -119,11 +119,13 @@ namespace Prehistoric {
     namespace {
         struct GpuTimer {
             GLuint query = 0;
+            GLuint startQuery = 0;
             bool pending = false;
             double milliseconds = -1.0;
 
             ~GpuTimer() {
                 if (query) glDeleteQueries(1, &query);
+                if (startQuery) glDeleteQueries(1, &startQuery);
             }
 
             void Collect() {
@@ -133,14 +135,31 @@ namespace Prehistoric {
                 if (available != GL_TRUE) return;
                 GLuint64 nanoseconds = 0;
                 glGetQueryObjectui64v(query, GL_QUERY_RESULT, &nanoseconds);
+                if (startQuery)
+                {
+                    GLuint64 start = 0;
+                    glGetQueryObjectui64v(startQuery, GL_QUERY_RESULT, &start);
+                    nanoseconds -= start;
+                }
                 milliseconds = static_cast<double>(nanoseconds) / 1.0e6;
                 pending = false;
             }
         };
 
         struct ScopedGpuTimer {
-            explicit ScopedGpuTimer(GpuTimer &timer) : timer(timer), active(!timer.pending) {
+            explicit ScopedGpuTimer(GpuTimer& timer, bool nested = false) : timer(timer), active(!timer.pending)
+            {
                 if (!active) return;
+                if (nested)
+                {
+                    if (!timer.query)
+                    {
+                        glCreateQueries(GL_TIMESTAMP, 1, &timer.query);
+                        glCreateQueries(GL_TIMESTAMP, 1, &timer.startQuery);
+                    }
+                    glQueryCounter(timer.startQuery, GL_TIMESTAMP);
+                    return;
+                }
                 if (!timer.query) glCreateQueries(GL_TIME_ELAPSED, 1, &timer.query);
                 glBeginQuery(GL_TIME_ELAPSED, timer.query);
             }
@@ -149,7 +168,8 @@ namespace Prehistoric {
 
             void Stop() {
                 if (!active) return;
-                glEndQuery(GL_TIME_ELAPSED);
+                if (timer.startQuery) glQueryCounter(timer.query, GL_TIMESTAMP);
+                else glEndQuery(GL_TIME_ELAPSED);
                 timer.pending = true;
                 active = false;
             }
@@ -185,6 +205,8 @@ namespace Prehistoric {
     }
 
     GLVoxelRendererPass::~GLVoxelRendererPass() {
+        glDeleteTextures(1, &farRadiance);
+        glDeleteTextures(1, &farDirectional);
         if (cascadeBuffer) glDeleteBuffers(1, &cascadeBuffer);
         if (terrainParameters) glDeleteBuffers(1, &terrainParameters);
         glDeleteTextures(1, &screenColour);
@@ -254,6 +276,8 @@ namespace Prehistoric {
         filterShader->AddUniform("volumeMin");
         filterShader->AddUniform("volumeExtent");
         compositeShader->AddUniform("debugCascadeColour");
+        compositeShader->AddUniform("farFilter");
+        compositeShader->AddUniform("countSamples");
         compositeShader->AddUniform("traceStride");
         compositeShader->AddUniform("terrainReceivesGI");
         bounceShader->AddUniform("voxelOcclusionMin");
@@ -316,17 +340,53 @@ namespace Prehistoric {
         return texture;
     }
 
-    void GLVoxelRendererPass::AllocateRadianceVolume(GLuint &texture, int size) {
+    void GLVoxelRendererPass::AllocateRadianceVolume(GLuint& texture, int size, int layers)
+    {
         if (texture) return;
         int levels = 1;
         for (int width = size; width > 1; width /= 2) ++levels;
         glCreateTextures(GL_TEXTURE_3D, 1, &texture);
-        glTextureStorage3D(texture, levels, GL_RGBA16F, size, size, size);
+        glTextureStorage3D(texture, levels, GL_RGBA16F, size, size, size * layers);
         glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTextureParameteri(texture, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    }
+
+    void GLVoxelRendererPass::UpdateFilter(unsigned layers, unsigned work)
+    {
+        if (layers != farLayers)
+        {
+            glDeleteTextures(1, &farRadiance);
+            glDeleteTextures(1, &farDirectional);
+            farRadiance = farDirectional = 0;
+            farLayers = layers;
+            work = (1u << (layers + 1)) - 1;
+        }
+        if (!layers || !(work >> 1)) return;
+        AllocateRadianceVolume(farRadiance, 64, layers);
+        AllocateRadianceVolume(farDirectional, 32, layers * 6);
+        glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+        auto copy = [](GLuint source, GLuint target, unsigned layer, int width)
+        {
+            for (int level = 0; width; ++level, width >>= 1)
+            {
+                glCopyImageSubData(source, GL_TEXTURE_3D, level, 0, 0, 0, target, GL_TEXTURE_3D, level,
+                                   0, 0, int(layer) * width, width, width, width);
+            }
+        };
+        for (unsigned layer = 0; layer < layers; ++layer)
+        {
+            if (!(work & (2u << layer))) continue;
+            auto& pass = *farCascades[layer];
+            copy(pass.radianceVolume, farRadiance, layer, 64);
+            if (!settings.directionalMips) continue;
+            for (unsigned face = 0; face < 6; ++face)
+            {
+                copy(pass.cache->directionalVolumes[face], farDirectional, layer * 6 + face, 32);
+            }
+        }
     }
 
     void GLVoxelRendererPass::GenerateOccluderMips() const {
@@ -477,6 +537,7 @@ namespace Prehistoric {
                                                      {0, 0, 0}, settings.extent, settings.directionalMips);
         // Conservatively budget each far grid with all bounce and directional chains.
         bytes += snapshotBytes + (snapshot.meta[0] - 1) * 64ull * 64 * 64 * 64;
+        if (renderer->voxelHardwareFilter) bytes += (snapshot.meta[0] - 1) * VoxelFilterBytes(64);
         GLint64 maxBlock = 0;
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &maxBlock);
         return snapshotBytes <= size_t(maxBlock) && bytes <= voxelBudget;
@@ -512,9 +573,11 @@ namespace Prehistoric {
 
         settings.resolutionIndex = std::clamp(settings.resolutionIndex, 0,
                                               static_cast<int>(std::size(Resolutions)) - 1);
-        while (settings.resolutionIndex > 0 && !CanUseResolution(settings.resolutionIndex))
-            --settings.resolutionIndex;
+        bool fits = CanUseResolution(settings.resolutionIndex);
+        while (!fits && settings.resolutionIndex > 0)
+            fits = CanUseResolution(--settings.resolutionIndex);
         SetResolution(Resolutions[settings.resolutionIndex]);
+        ScopedGpuTimer updateTimer(cache->Timer(GpuStage::CascadeUpdate), true);
         renderer->UpdateVoxelFollow(unsigned(resolution));
 
         VoxelCascadeSnapshot snapshot;
@@ -578,6 +641,17 @@ namespace Prehistoric {
             }
         } else if (work) ExportCascades(snapshot, bytes, changed, 0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
+        updateTimer.Stop();
+        ScopedGpuTimer uploadTimer(cache->Timer(GpuStage::FilterUpload));
+        const unsigned layers = snapshot.meta[0] - 1;
+        const bool filter = gi && renderer->voxelHardwareFilter && fits && maxVolumeSize >= int(layers * 6 * 32);
+        UpdateFilter(filter ? layers : 0, work);
+        renderer->voxelCascadeBytes = bytes + farLayers * VoxelFilterBytes(64);
+        for (unsigned index = 0; index < snapshot.meta[0]; ++index)
+        {
+            const uint64_t size = snapshot.grids[index][0];
+            renderer->voxelCascadeBytes += 64 * size * size * size;
+        }
     }
 
     void GLVoxelRendererPass::CascadeBounce(int bounce, bool last) {
@@ -632,12 +706,6 @@ namespace Prehistoric {
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
-        renderer->voxelCascadeBytes = bytes;
-        for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-            // Conservative storage estimate, including bounce chains and scratch.
-            const uint64_t n = snapshot.grids[i][0];
-            renderer->voxelCascadeBytes += 64 * n * n * n;
-        }
     }
 
     void GLVoxelRendererPass::RenderVolume(bool debugView) {
@@ -834,6 +902,7 @@ namespace Prehistoric {
 
     void GLVoxelRendererPass::RenderScreenReflections(Texture *output) {
         if (!IsSupported()) return;
+        ScopedGpuTimer screenTimer(cache->Timer(GpuStage::ScreenReflections));
         if (!screenShader) {
             auto shader = std::make_unique<GLShader>();
             if (!shader->AddShader(ResourceLoader::LoadShaderGL("opengl/postProcessing/screen_reflection_CS.glsl"),
@@ -915,6 +984,8 @@ namespace Prehistoric {
             glBindTextureUnit(0, radianceVolume);
             renderer->voxelFilterActive = renderer->voxelHardwareFilter;
             compositeShader->SetUniformi("hardwareFilter", renderer->voxelFilterActive);
+            compositeShader->SetUniformi("farFilter", farLayers > 0);
+            compositeShader->SetUniformi("countSamples", sampleCounter != 0);
             compositeShader->SetUniformi("directionalMips", settings.directionalMips);
             if (settings.directionalMips) glBindTextures(9, 6, cache->directionalVolumes);
             glBindTextureUnit(8, debugVolume);
@@ -926,10 +997,14 @@ namespace Prehistoric {
             const bool applyDiffuse = lighting != CompositeLighting::SpecularOnly;
             const bool applySpecular = lighting != CompositeLighting::DiffuseOnly;
             if (applyDiffuse) {
+                if (sampleCounter) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, sampleCounter);
+                glBindTextureUnit(6, farRadiance);
+                glBindTextureUnit(7, farDirectional);
                 glBindImageTexture(1, indirectImage, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
                 ScopedGpuTimer timer(cache->Timer(GpuStage::Trace));
                 glDispatchCompute((indirectWidth + 7) / 8, (indirectHeight + 7) / 8, 1);
                 glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+                if (sampleCounter) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
             }
 
             filterShader->Bind(nullptr);

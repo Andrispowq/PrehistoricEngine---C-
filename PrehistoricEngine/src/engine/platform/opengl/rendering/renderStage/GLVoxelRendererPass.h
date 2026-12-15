@@ -24,9 +24,11 @@ namespace Prehistoric {
         static constexpr int Resolutions[] = {64, 128, 256, 512, 1024};
         static constexpr int MaxTraceDepth = 5;
 
-        enum class GpuStage { Occluders, Injection, Propagation, RadianceMips, Trace, Composite, Count };
+        enum class GpuStage { Occluders, Injection, Propagation, RadianceMips, Trace, Composite,
+                              ScreenReflections, FilterUpload, CascadeUpdate, Count };
 
         double GetGpuMilliseconds(GpuStage stage) const;
+        void SetSampleCounter(GLuint buffer) { sampleCounter = buffer; }
 
         explicit GLVoxelRendererPass(Renderer *renderer);
 
@@ -64,6 +66,10 @@ namespace Prehistoric {
         VoxelSchedule schedule;
         std::array<std::unique_ptr<GLVoxelRendererPass>, MaxVoxelCascades - 1> farCascades;
         GLuint cascadeBuffer = 0;
+        GLuint sampleCounter = 0;
+        GLuint farRadiance = 0, farDirectional = 0;
+        unsigned farLayers = 0;
+        void UpdateFilter(unsigned layers, unsigned work);
         size_t cascadeBufferBytes = 0;
 
         void ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, unsigned geometry, unsigned lighting, bool bounceSource = false);
@@ -84,7 +90,7 @@ namespace Prehistoric {
 
         void AllocateIndirectImage(uint32_t width, uint32_t height);
 
-        void AllocateRadianceVolume(GLuint &texture, int size);
+        void AllocateRadianceVolume(GLuint& texture, int size, int layers = 1);
 
         void GenerateRadianceMips(GLuint texture);
 

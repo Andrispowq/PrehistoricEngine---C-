@@ -22,14 +22,16 @@ world-load checks are covered; verify native OpenGL on a supported PC. macOS Ope
 
 **Camera-following VXGI overhaul.** [Delivery plan, measurements and references](VXGI_OVERHAUL.md).
 Both backends support six levels, scene presets, submesh culling, deferred updates,
-previous-frame radiance, filtered near sampling and edge-aware reconstruction.
+previous-frame radiance, hardware filtering across diffuse cascades and edge-aware reconstruction.
 Visual Studio application builds request the shared shader graph.
 See [scope and checks](../BUILDING.md#camera-following-voxel-volume).
 
 - [ ] Profile sustained Release runs and individual GPU passes on more devices.
+- [ ] Resolve the OpenGL [diagonal scroll readback mismatch](VXGI_OVERHAUL.md#build-checks)
+      and retest the demo and editor against full rebakes.
 - [ ] Check thin walls, moving emitters and camera cuts against the synchronous mode.
       Improve conservative mesh coverage and reduce stale feedback after lighting changes.
-- [ ] Reduce full-grid injection, far-buffer sampling and upload costs. Compare partial
+- [ ] Reduce full-grid injection, packed propagation and upload costs. Compare partial
       relighting against the same camera routes before increasing default resolution.
 
 **Terrain voxelisation and GI reception.** Optional terrain coverage and terrain/water GI reception are implemented,

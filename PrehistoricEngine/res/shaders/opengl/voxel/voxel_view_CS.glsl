@@ -28,6 +28,14 @@ layout(std430, binding = 6) readonly buffer VoxelCascadeData { uint cascadeWords
 #define VOXEL_SKIP_ZERO_WEIGHT_SAMPLES
 uniform bool hardwareFilter;
 #define VX_NEAR_TEXTURE hardwareFilter
+layout(binding = 6) uniform sampler3D farRadiance;
+layout(binding = 7) uniform sampler3D farDirectional;
+uniform bool farFilter;
+#define VX_FAR_TEXTURE farFilter
+uvec3 vxSamples = uvec3(0);
+#define VX_COUNT_SAMPLES
+uniform bool countSamples;
+layout(std430, binding = 7) buffer SampleCounts { uint sampleCounts[3]; };
 #include "shared/voxel/cascades.glsl"
 
 const float voxelNearClip = -1.0;
@@ -79,4 +87,10 @@ void main()
     vec3 radiance = traceHemisphere(origin, normal, cellSize);
 
     imageStore(indirectImage, pixel, vec4(radiance, 1.0));
+    if (countSamples)
+    {
+        atomicAdd(sampleCounts[0], vxSamples.x);
+        atomicAdd(sampleCounts[1], vxSamples.y);
+        atomicAdd(sampleCounts[2], vxSamples.z);
+    }
 }
