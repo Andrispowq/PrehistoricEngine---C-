@@ -24,9 +24,9 @@ Push-Location FPSGame
 Pop-Location
 ```
 
-Select Play and a map. See [controls and design](FPSGame/docs/GAME_DESIGN.md) and the [game backlog](FPSGame/docs/BACKLOG.md). In PrehistoricEditor, open a game world from `FPSGame/res/world`, select **Play movement** and press Escape to return to editing.
+Select Play and a map. See [controls and design](FPSGame/docs/GAME_DESIGN.md) and the [game backlog](FPSGame/docs/BACKLOG.md). In PrehistoricEditor, open a game world from `FPSGame/res/world`, select **Play movement / practice** and press Escape to return to editing.
 
-The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, reload, map switching and JSON round trips. FPSEditorSmoke checks preview camera and transform restoration. To exercise the other backend, switch the active API in the game settings.
+The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, misses, reload timing, impact limits, moving marks, map switching, resize and JSON round trips. FPSEditorSmoke checks shooting feedback, preview camera and transform restoration. To exercise the other backend, switch the active API in the game settings.
 
 ```powershell
 cmake --build --preset debug --parallel 4 --target FPSGameSmoke FPSEditorSmoke

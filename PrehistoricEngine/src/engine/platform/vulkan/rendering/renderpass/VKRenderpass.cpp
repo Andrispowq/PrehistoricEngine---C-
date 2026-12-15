@@ -20,8 +20,24 @@ namespace Prehistoric {
         }
     }
 
+    class VKPresentation
+    {
+    public:
+        VkDevice device{};
+        VkPipelineLayout layout{};
+        VkPipeline world{}, model{};
+        std::vector<std::unique_ptr<VKBuffer>> streams;
+
+        ~VKPresentation()
+        {
+            vkDestroyPipeline(device, world, nullptr);
+            vkDestroyPipeline(device, model, nullptr);
+            vkDestroyPipelineLayout(device, layout, nullptr);
+        }
+    };
+
     VkPipeline VKRenderpass::CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath,
-                                                      VkPipelineLayout layout, VkRenderPass postPass) {
+                                                      VkPipelineLayout layout, VkRenderPass postPass, bool instanced) {
         VkShaderModule modules[2]{};
         VkPipelineShaderStageCreateInfo shaderStages[2]{};
         const char *paths[] = {vertexPath, fragmentPath};
@@ -73,6 +89,27 @@ namespace Prehistoric {
         blend.attachmentCount = postPass ? 1 : 2;
         blend.pAttachments = attachments;
 
+        VkVertexInputBindingDescription binding{0, sizeof(PresentationInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
+        VkVertexInputAttributeDescription attributes[6]{};
+        if (instanced)
+        {
+            for (unsigned i = 0; i < 6; ++i) attributes[i] = {i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
+            vertex.vertexBindingDescriptionCount = 1;
+            vertex.pVertexBindingDescriptions = &binding;
+            vertex.vertexAttributeDescriptionCount = 6;
+            vertex.pVertexAttributeDescriptions = attributes;
+            depth.depthTestEnable = VK_TRUE;
+            depth.depthWriteEnable = postPass != VK_NULL_HANDLE;
+            if (!postPass)
+            {
+                for (auto& target : attachments)
+                {
+                    target.blendEnable = VK_TRUE;
+                    target.srcColorBlendFactor = target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                    target.dstColorBlendFactor = target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                }
+            }
+        }
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         info.stageCount = 2;
         info.pStages = shaderStages;
@@ -270,7 +307,7 @@ namespace Prehistoric {
         }
     }
 
-    VkRenderPass VKRenderpass::CreateOutputPass(VkFormat format, VkImageLayout finalLayout) {
+    VkRenderPass VKRenderpass::CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground) {
         auto output = Attachment(format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                  VK_ATTACHMENT_STORE_OP_STORE, finalLayout);
         VkAttachmentReference colour{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -278,7 +315,17 @@ namespace Prehistoric {
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &colour;
-        return CreatePass(device->getDevice(), subpass, 1, &output);
+        if (!foreground) return CreatePass(device->getDevice(), subpass, 1, &output);
+        const auto extent = swapchain->getSwapchainExtent();
+        const auto depthFormat = swapchain->getDepthImage()->getImageFormat();
+        foregroundDepth = std::make_unique<VKImage>(device, extent.width, extent.height, 1, depthFormat,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_SAMPLE_COUNT_1_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        subpass.pDepthStencilAttachment = &depth;
+        VkAttachmentDescription targets[] = {output, Attachment(depthFormat, VK_SAMPLE_COUNT_1_BIT,
+            VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, depth.layout)};
+        return CreatePass(device->getDevice(), subpass, 2, targets);
     }
 
     VkDescriptorSet VKRenderpass::CreateInputs(VkImageView source, VkImageView second) {
@@ -315,10 +362,12 @@ namespace Prehistoric {
         VkDevice handle = device->getDevice();
         VkExtent2D extent = swapchain->getSwapchainExtent();
         bloomPass = CreateOutputPass(emission->getImageFormat(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        presentPass = CreateOutputPass(swapchain->getSwapchainImageFormat(), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        const bool foreground = Application::Get().hasForeground();
+        const bool onScreen = foreground && !Application::Get().isEditor();
+        presentPass = CreateOutputPass(swapchain->getSwapchainImageFormat(), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, onScreen);
         for (auto *image: swapchain->getSwapchainImages()) {
-            auto view = image->getImageView();
-            presentFramebuffers.push_back(CreateFramebuffer(presentPass, extent, 1, &view)->getFramebuffer());
+            VkImageView views[] = {image->getImageView(), onScreen ? foregroundDepth->getImageView() : VK_NULL_HANDLE};
+            presentFramebuffers.push_back(CreateFramebuffer(presentPass, extent, onScreen ? 2 : 1, views)->getFramebuffer());
         }
 
         VkSamplerCreateInfo sampling{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -357,9 +406,9 @@ namespace Prehistoric {
         if (Application::Get().isEditor()) {
             editorOutput = VKTexture::CreateColourTarget(device, extent);
             auto *image = editorOutput->getImage();
-            auto view = image->getImageView();
-            editorPass = CreateOutputPass(image->getImageFormat(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            editorFramebuffer = CreateFramebuffer(editorPass, extent, 1, &view)->getFramebuffer();
+            editorPass = CreateOutputPass(image->getImageFormat(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, foreground);
+            VkImageView views[] = {image->getImageView(), foreground ? foregroundDepth->getImageView() : VK_NULL_HANDLE};
+            editorFramebuffer = CreateFramebuffer(editorPass, extent, foreground ? 2 : 1, views)->getFramebuffer();
         }
         hdrPipeline = CreateFullscreenPipeline(vertex, "vulkan/postProcessing/hdr_FS.spv", hdrLayout,
                                                editorOutput ? editorPass : presentPass);
@@ -555,6 +604,7 @@ namespace Prehistoric {
 
     VKRenderpass::~VKRenderpass() {
         VkDevice handle = device->getDevice();
+        presentation.reset();
         temporalPass.reset();
         vkDestroyPipeline(handle, reflectionDepthPipeline, nullptr);
         vkDestroyPipelineLayout(handle, reflectionDepthLayout, nullptr);
@@ -963,6 +1013,61 @@ namespace Prehistoric {
         return *voxelPass;
     }
 
+    void VKRenderpass::DrawPresentation(VkCommandBuffer command, VKRenderer& renderer, bool foreground)
+    {
+        auto& frame = renderer.presentation;
+        auto& instances = foreground ? frame.foreground : frame.effects;
+        if (instances.empty() || (foreground && !foregroundDepth)) return;
+        if (!presentation)
+        {
+            presentation = std::make_unique<VKPresentation>();
+            presentation->device = device->getDevice();
+            presentation->streams.resize(2 * swapchain->getSwapchainImages().size());
+            VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, 64};
+            VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            info.pushConstantRangeCount = 1;
+            info.pPushConstantRanges = &range;
+            Check(vkCreatePipelineLayout(device->getDevice(), &info, nullptr, &presentation->layout));
+        }
+        auto& pass = *presentation;
+        auto& pipeline = foreground ? pass.model : pass.world;
+        if (!pipeline)
+            pipeline = CreateFullscreenPipeline("vulkan/presentation/instance.vert.spv",
+                foreground ? "vulkan/presentation/model.frag.spv" : "vulkan/presentation/effect.frag.spv",
+                pass.layout, foreground ? (editorOutput ? editorPass : presentPass) : VK_NULL_HANDLE, true);
+
+        // Separate uploads for each acquired image and each pass. Never overwrite an in-flight batch.
+        auto& stream = pass.streams[2 * swapchain->getAquiredImageIndex() + unsigned(foreground)];
+        const size_t bytes = instances.size() * sizeof(PresentationInstance);
+        if (!stream || stream->getSize() < bytes)
+            stream = std::make_unique<VKBuffer>(device, std::max<size_t>(bytes, 65536), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        stream->MapMemory(0, bytes);
+        stream->Store(instances.data());
+        stream->UnmapMemory();
+        const auto extent = swapchain->getSwapchainExtent();
+        VkRect2D rect{{0, 0}, extent};
+        VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+        auto projection = renderer.getCamera()->getViewProjectionMatrix();
+        if (foreground)
+        {
+            VkClearAttachment clear{};
+            clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            clear.clearValue.depthStencil.depth = 1;
+            VkClearRect full{rect, 0, 1};
+            vkCmdClearAttachments(command, 1, &clear, 1, &full);
+            projection = Matrix4f::PerspectiveProjection(frame.fov, viewport.width / viewport.height, 0.015f, 5.0f);
+            projection.m[5] *= -1;
+        }
+        VkDeviceSize offset = 0;
+        vkCmdSetViewport(command, 0, 1, &viewport);
+        vkCmdSetScissor(command, 0, 1, &rect);
+        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindVertexBuffers(command, 0, 1, &stream->getBuffer(), &offset);
+        vkCmdPushConstants(command, pass.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, projection.m);
+        vkCmdDraw(command, foreground ? 324 : 6, uint32_t(instances.size()), 0, 0);
+    }
+
     void VKRenderpass::RenderHDR(VKCommandBuffer *commandBuffer, VKRenderer &renderer, bool bloomEnabled,
                                  bool underwater) {
         const auto command = commandBuffer->getCommandBuffer();
@@ -988,7 +1093,10 @@ namespace Prehistoric {
             renderer.voxelCascadeUpdates[selected] = renderer.voxelUpdate;
             renderer.voxelCenter = center;
             renderer.voxelExtent = width;
-        } else RenderLitHDR(commandBuffer, renderer, bloomEnabled, underwater);
+        } else {
+            RenderLitHDR(commandBuffer, renderer, bloomEnabled, underwater);
+            DrawPresentation(command, renderer, true);
+        }
         if (editorOutput) {
             vkCmdEndRenderPass(command);
             VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};

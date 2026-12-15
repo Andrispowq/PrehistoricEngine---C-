@@ -30,6 +30,8 @@ namespace Prehistoric {
         uint32_t submesh;
         float distance;
         Vector3f position;
+        Vector3f normal;
+        const Material* material;
     };
 
     class Scene {

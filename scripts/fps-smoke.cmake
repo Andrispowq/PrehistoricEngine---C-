@@ -4,6 +4,7 @@ add_executable(FPSEditorSmoke EXCLUDE_FROM_ALL tests/fps_editor_smoke.cpp
     PrehistoricEditor/src/EditorLayer.cpp PrehistoricEditor/src/panels/SceneHierarchyPanel.cpp)
 
 function(configure_fps_test target app)
+    target_sources(${target} PRIVATE FPSGame/src/practice/PracticeSession.cpp FPSGame/src/practice/ViewModel.cpp)
     target_include_directories(${target} PRIVATE "$<TARGET_PROPERTY:${app},INCLUDE_DIRECTORIES>")
     target_compile_definitions(${target} PRIVATE "$<TARGET_PROPERTY:${app},COMPILE_DEFINITIONS>")
     target_compile_options(${target} PRIVATE "$<TARGET_PROPERTY:${app},COMPILE_OPTIONS>")

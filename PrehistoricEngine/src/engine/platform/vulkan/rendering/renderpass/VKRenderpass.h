@@ -12,6 +12,7 @@
 namespace Prehistoric {
     class Water;
     class VKTemporalPass;
+    class VKPresentation;
     class VKBuffer;
     class VKRenderer;
     class VKVoxelView;
@@ -23,6 +24,7 @@ namespace Prehistoric {
         VKRenderpass(VKDevice *device, VKSwapchain *swapchain, VkImageView flareAtlas);
 
         virtual ~VKRenderpass();
+        void DrawPresentation(VkCommandBuffer command, VKRenderer& renderer, bool foreground);
 
         void BeginRenderpass(VKCommandBuffer *commandBuffer, Vector4f clearColour,
                              const VKFramebuffer *target = nullptr, bool sampleDepth = false);
@@ -65,7 +67,7 @@ namespace Prehistoric {
         void RenderHDR(VKCommandBuffer *commandBuffer, VKRenderer &renderer, bool bloomEnabled, bool underwater);
 
         VkPipeline CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath, VkPipelineLayout layout,
-                                            VkRenderPass postPass = VK_NULL_HANDLE);
+                                            VkRenderPass postPass = VK_NULL_HANDLE, bool instanced = false);
 
         VkRenderPass getReceiverPass() const { return receiverPass; }
 
@@ -112,7 +114,7 @@ namespace Prehistoric {
 
         void CreatePostProcessing();
 
-        VkRenderPass CreateOutputPass(VkFormat format, VkImageLayout finalLayout);
+        VkRenderPass CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground = false);
 
         VkDescriptorSet CreateInputs(VkImageView source, VkImageView second);
 
@@ -151,6 +153,8 @@ namespace Prehistoric {
         std::unordered_map<const Water *, WaterTargets> waterTargets;
         // Sequential water captures share attachments whose contents are discarded.
         std::unique_ptr<VKImage> captureDepth;
+        std::unique_ptr<VKImage> foregroundDepth;
+        std::unique_ptr<VKPresentation> presentation;
         VKImage *captureEmission{};
         VKImage *captureMsaaColour{};
         VKImage *captureMsaaEmission{};

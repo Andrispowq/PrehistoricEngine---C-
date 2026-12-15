@@ -300,6 +300,7 @@ namespace Prehistoric {
         background->Draw(buffer->getCommandBuffer(), camera,
                          atmosphere, environmentPreviewLod);
         ProcessDraws(buffer);
+        renderpass->DrawPresentation(buffer->getCommandBuffer(), *this, false);
         if (voxelGI)
             renderpass->Voxels(voxelResolution, true).Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, true);
     }

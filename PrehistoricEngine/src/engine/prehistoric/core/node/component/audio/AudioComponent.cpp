@@ -72,7 +72,7 @@ namespace Prehistoric {
     void AudioComponent::setBufferIndex(size_t bufferIndex) {
         this->bufferIndex = bufferIndex;
 
-        ALuint buffer = AudioEngine::getBuffer(bufferIndex);
+        ALuint buffer = bufferIndex == size_t(-1) ? 0 : AudioEngine::getBuffer(bufferIndex);
         alSourcei(sourceID, AL_BUFFER, buffer);
     }
 

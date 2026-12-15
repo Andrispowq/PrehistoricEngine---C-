@@ -22,7 +22,7 @@
 namespace Prehistoric {
     class Application {
     public:
-        explicit Application(bool editor = false);
+        explicit Application(bool editor = false, bool firstPerson = false);
 
         virtual ~Application();
 
@@ -36,6 +36,7 @@ namespace Prehistoric {
 
         void PushOverlay(Layer *layer);
 
+        bool hasForeground() const { return firstPersonMode; }
         bool isEditor() const { return editorMode; }
         CoreEngine *getEngineLayer() { return engineLayer; }
         ImGuiLayer *getImGuiLayer() { return imGUILayer; }
@@ -46,7 +47,7 @@ namespace Prehistoric {
         static Application &Get() { return *instance; }
 
     protected:
-        bool editorMode;
+        bool editorMode, firstPersonMode;
         LayerStack layerStack;
         bool running = false;
         double frameTime;

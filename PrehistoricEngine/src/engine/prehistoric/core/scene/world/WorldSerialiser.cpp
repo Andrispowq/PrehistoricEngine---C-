@@ -6,6 +6,7 @@
 #include "prehistoric/core/node/component/light/Light.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
 #include "prehistoric/core/node/component/physics/WorldComponents.h"
+#include "prehistoric/core/node/component/ImpactSurface.h"
 #include "prehistoric/core/node/GameObject.h"
 
 #include "prehistoric/application/Application.h"
@@ -306,9 +307,21 @@ namespace Prehistoric {
                                          {"friction", body->friction}, {"restitution", body->restitution}};
                             if (body->sphere) comp_json["radius"] = body->radius;
                             else comp_json["half_extent"] = {h.x, h.y, h.z};
+                        } else if (comp->getComponentType() == ComponentType::ImpactSurface) {
+                            const auto& v = static_cast<const ImpactSurface*>(comp)->settings;
+                            comp_json = {{"type", ImpactSurface::Name}, {"surface", surfaceNames[int(v.kind)]},
+                                         {"count", v.count}, {"lifetime", v.lifetime}, {"radius", v.radius},
+                                         {"fade", v.fade}, {"gain", v.gain}, {"spatial", v.spatial},
+                                         {"pattern", v.pattern}, {"pulse", v.pulse}};
                         } else if (comp->getComponentType() == ComponentType::PlayerSpawn) {
                             comp_json = {{"type", PlayerSpawn::Name}};
-                            const auto& movement = static_cast<const PlayerSpawn*>(comp)->movement;
+                            const auto& spawn = *static_cast<const PlayerSpawn*>(comp);
+                            const auto& offset = spawn.modelOffset;
+                            comp_json["first_person"] = spawn.firstPerson;
+                            comp_json["model_offset"] = {offset.x, offset.y, offset.z};
+                            comp_json["model_fov"] = spawn.modelFov;
+                            comp_json["motion"] = spawn.motion;
+                            const auto& movement = spawn.movement;
                             for (const auto& field : movementFields)
                                 comp_json["movement"][field.key] = movement.*field.value;
                         } else if (comp->getComponentType() == ComponentType::VolumetricSphereComponent) {

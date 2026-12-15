@@ -49,6 +49,16 @@ Select **Entry → Player Spawn** in the editor. Save the world to persist tunin
 
 The controller integrates at 120 Hz. Ground friction acts on release. The camera smooths stair motion separately from the collision capsule. A jump retains horizontal momentum when input stops. Check the [traversal tests](../../tests/fps_foundry.h) for the routes replayed with 30, 60 and 120 input updates per second. These tests do not measure display latency.
 
+## 0.3 · Shooting and feedback
+
+See the [approved shooting plan](V03_SHOOTING.md). Click once per pulse. Each charge lights a segment on the model. Press R for a 1.1 second recharge. A green cross and chime confirm a scored hit. The crosshair opens during movement and briefly after each shot.
+
+In Foundry, walk toward decreasing Z past the catwalk. At Z = -25 the five panels at X = -6, -3, 0, 3 and 6 test concrete, metal, wood, glass and target feedback respectively. Try the movable blocks near spawn to check that marks follow the surface. Enable **Impact diagnostics** in Settings for the latest surface, effect count and active audio voices. Adjust motion, master, effects, steps and confirmation in the same menu.
+
+In the editor, select Entry and enable **First-person practice**. Tune the model offset, FOV and motion. Add **Impact Surface** to a rendered object to override its material response. Choose the surface, burst count and lifetime, mark pattern, radius and duration, sound gain and spatial mode. **Target** also exposes pulse duration. Use **Play movement / practice** to fire at the object, then Escape to stop. Unspecialized surfaces use the material name where recognized and concrete otherwise.
+
+The renderer submits up to 256 particles, 64 attached marks and 64 expanding target rings. The pool reuses 24 voices. Regenerate the [sound bank](../res/sounds) with `python FPSGame/tools/sounds.py` from the repository root.
+
 ## Maps
 
 Start with engine primitives and tune traversal times before replacing the geometry. The approximate footprints are design targets.

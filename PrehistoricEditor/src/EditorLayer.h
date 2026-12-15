@@ -7,6 +7,7 @@
 
 #include "panels/SceneHierarchyPanel.h"
 #include "prehistoric/core/node/movement/FirstPersonControl.h"
+#include "practice/PracticeSession.h"
 #include <chrono>
 #include <cstdint>
 
@@ -65,6 +66,7 @@ private:
     std::unique_ptr<Prehistoric::Camera> authorCamera;
     std::vector<std::pair<Prehistoric::GameObject*, Prehistoric::Transform>> savedTransforms;
     std::chrono::steady_clock::time_point lastUpdate;
+    std::unique_ptr<FPS::PracticeSession> practice;
     std::string previewError;
     bool startPreview = false;
     bool showPhysics = false;

@@ -23,7 +23,7 @@ namespace Prehistoric {
 
         // Local ray direction retains the world distance parameter under instance scaling.
         std::optional<uint32_t> Raycast(const Vector3f &origin, const Vector3f &direction,
-                                        FrontFace face, float &maxDistance) const;
+                                        FrontFace face, float &maxDistance, Vector3f& normal) const;
 
     private:
         struct Bounds {

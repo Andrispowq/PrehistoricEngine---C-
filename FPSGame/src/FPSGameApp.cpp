@@ -6,7 +6,7 @@ namespace FPS
     class FPSGameApp final : public Prehistoric::Application
     {
     public:
-        FPSGameApp() { PushLayer(game); }
+        FPSGameApp() : Application(false, true) { PushLayer(game); }
 
         ~FPSGameApp() override
         {

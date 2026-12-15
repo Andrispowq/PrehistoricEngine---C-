@@ -4,7 +4,7 @@
 #include "platform/vulkan/rendering/VKRenderer.h"
 #include "prehistoric/application/Application.h"
 
-EditorApp::EditorApp() : Application(true) {
+EditorApp::EditorApp() : Application(true, true) {
     using namespace Prehistoric;
 
     auto *rendering = engineLayer->getRenderingEngine();

@@ -42,6 +42,12 @@ void EditorLayer::BeginPreview()
             auto* body = object->GetComponent<BodyCollider>();
             if (body && body->dynamic) savedTransforms.emplace_back(object, object->getWorldTransform());
         }
+        auto& spawn = controller->World().Spawn();
+        if (spawn.firstPerson)
+        {
+            FPS::PracticeSession::CheckResources(dynamic_cast<VKRenderer*>(rendering.getRenderer()) != nullptr);
+            practice = std::make_unique<FPS::PracticeSession>(spawn, true);
+        }
         preview = std::move(controller);
         authorCamera = rendering.ChangeCamera(std::move(camera));
         rendering.SetDefaultShortcuts(false);
@@ -62,6 +68,8 @@ void EditorLayer::EndPreview()
     using namespace Prehistoric;
     auto& rendering = *Application::Get().getEngineLayer()->getRenderingEngine();
     FirstPersonControl::Capture(rendering, false);
+    rendering.getRenderer()->presentation.Clear();
+    practice.reset();
     preview.reset();
     for (auto& [object, transform] : savedTransforms) object->getWorldTransform() = transform;
     savedTransforms.clear();
@@ -88,6 +96,7 @@ void EditorLayer::Update(float delta) {
     const float elapsed = std::chrono::duration<float>(now - lastUpdate).count();
     lastUpdate = now;
     preview->Update(rendering, std::min(elapsed, 0.1f), 0.002f);
+    if (practice) practice->Update(*scene, rendering, preview->World(), std::min(elapsed, 0.1f));
 }
 
 void EditorLayer::DrawPreview()
@@ -106,11 +115,13 @@ void EditorLayer::DrawPreview()
         renderer->getCamera()->SetProjection(80.0f, size.x, size.y);
         const auto origin = ImGui::GetCursorScreenPos();
         if (auto* output = renderer->getOutputTexture()) app.getImGuiLayer()->DrawImage(output, size.x, size.y);
+        if (practice) practice->DrawHUD(origin.x + size.x/2, origin.y + size.y/2, true);
         if (showPhysics)
             Prehistoric::DrawPhysicsOverlay(*root, *renderer->getCamera(), origin, size, &preview->World());
     }
     ImGui::GetForegroundDrawList()->AddText({viewport->Pos.x + 18, viewport->Pos.y + 18},
-                                             IM_COL32_WHITE, "Movement preview    [F3] Physics    [Esc] Stop");
+                                             IM_COL32_WHITE, practice ? "Practice    [LMB] Fire    [R] Reload    [F3] Physics    [Esc] Stop" :
+                                             "Movement preview    [F3] Physics    [Esc] Stop");
     ImGui::End();
     ImGui::PopStyleVar();
 }
@@ -227,7 +238,7 @@ void EditorLayer::ImGUIRender() {
             ImGui::EndMenu();
         }
 
-        if (ImGui::MenuItem("Play movement")) startPreview = true;
+        if (ImGui::MenuItem("Play movement / practice")) startPreview = true;
         ImGui::MenuItem("Colliders", nullptr, &showPhysics);
         if (!previewError.empty()) ImGui::TextColored({1, 0.6f, 0.3f, 1}, "%s", previewError.c_str());
         ImGui::EndMenuBar();

@@ -64,6 +64,10 @@ namespace Prehistoric
         static constexpr const char* Name = "PlayerSpawn";
         static ComponentType getStaticComponentType() { return ComponentType::PlayerSpawn; }
         MovementSettings movement;
+        bool firstPerson = false;
+        Vector3f modelOffset{0.18f, -0.16f, -0.46f};
+        float modelFov = 58;
+        float motion = 1;
         PlayerSpawn() { type = getStaticComponentType(); }
         std::unique_ptr<Component> Clone() const override { return std::make_unique<PlayerSpawn>(*this); }
     };

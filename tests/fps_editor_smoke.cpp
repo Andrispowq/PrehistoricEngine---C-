@@ -30,9 +30,23 @@ public:
             if (block->getWorldTransform().getPosition() == before || ball->getWorldTransform().getPosition() == ballBefore)
                 throw std::runtime_error("Dynamic props did not move");
         }
+        if (preview && frames < 8)
+        {
+            if (!practice) throw std::runtime_error("Missing practice session");
+            InputInstance.setPushedButtons(frames == 3 ? std::vector<int>{int(PR_MOUSE_LEFT_BUTTON)} : std::vector<int>{});
+            preview->ResetMouse();
+            preview->Update(*rendering, .1f, .002f);
+            practice->Update(*scene, *rendering, preview->World(), .1f);
+            if (practice->shooting.hits != 1 || rendering->getRenderer()->presentation.foreground.empty() ||
+                rendering->getRenderer()->presentation.effects.empty())
+                throw std::runtime_error("Practice feedback missing");
+        }
         if (frames >= 8 && preview)
         {
             EndPreview();
+            if (practice || !rendering->getRenderer()->presentation.foreground.empty() ||
+                !rendering->getRenderer()->presentation.effects.empty())
+                throw std::runtime_error("Practice feedback leaked");
             if (rendering->getCamera() != camera || block->getWorldTransform().getPosition() != before ||
                 ball->getWorldTransform().getPosition() != ballBefore)
                 throw std::runtime_error("Preview failed to restore scene");
@@ -56,7 +70,7 @@ private:
 class PreviewApp final : public Application
 {
 public:
-    PreviewApp() : Application(true)
+    PreviewApp() : Application(true, true)
     {
         auto* rendering = engineLayer->getRenderingEngine();
         auto scene = std::make_unique<Scene>("res/world/Foundry.json", rendering->getWindow(),

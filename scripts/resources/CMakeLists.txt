@@ -33,7 +33,7 @@ endforeach ()
 file(GLOB_RECURSE shader_includes CONFIGURE_DEPENDS "${resource_source}/shaders/vulkan/*"
         "${resource_source}/shaders/shared/*.glsl")
 set(water_stages water/water.tesc water/normal.comp water/butterfly.comp water/h0k.comp water/hkt.comp water/inversion.comp water/twiddleFactors.comp water/water.vert water/geometry.tese water/water.tese water/water.geom water/water.frag)
-foreach (entry postProcessing/reflection_depth.frag voxel/receiver_radiance.frag voxel/receiver.frag voxel/trace.frag voxel/scroll.comp voxel/lighting.comp voxel/occupancy.comp voxel/terrain.comp voxel/view.frag shadow/depth.vert ${water_stages} terrain/maps.comp terrain/geometry.tese terrain/terrain.geom terrain/terrain.vert terrain/terrain.tesc terrain/terrain.tese terrain/terrain.frag atmosphere/capture.comp atmosphere/scattering.frag postProcessing/bloom.frag postProcessing/volumetric.frag postProcessing/volumetric_ms.frag postProcessing/hdr.vert postProcessing/hdr.frag postProcessing/hdr_dof.frag postProcessing/hdr_dof_ms.frag basic/basic.vert basic/basic.frag pbr/pbr.vert pbr/pbr.frag background/background.vert background/background.frag ibl/ibl.comp ibl/convert.comp environmentMap/environmentMap.comp)
+foreach (entry presentation/instance.vert presentation/model.frag presentation/effect.frag postProcessing/reflection_depth.frag voxel/receiver_radiance.frag voxel/receiver.frag voxel/trace.frag voxel/scroll.comp voxel/lighting.comp voxel/occupancy.comp voxel/terrain.comp voxel/view.frag shadow/depth.vert ${water_stages} terrain/maps.comp terrain/geometry.tese terrain/terrain.geom terrain/terrain.vert terrain/terrain.tesc terrain/terrain.tese terrain/terrain.frag atmosphere/capture.comp atmosphere/scattering.frag postProcessing/bloom.frag postProcessing/volumetric.frag postProcessing/volumetric_ms.frag postProcessing/hdr.vert postProcessing/hdr.frag postProcessing/hdr_dof.frag postProcessing/hdr_dof_ms.frag basic/basic.vert basic/basic.frag pbr/pbr.vert pbr/pbr.frag background/background.vert background/background.frag ibl/ibl.comp ibl/convert.comp environmentMap/environmentMap.comp)
     list(REMOVE_ITEM shader_includes "${resource_source}/shaders/vulkan/${entry}")
 endforeach ()
 # A removed include must invalidate outputs too, rather than disappearing silently
@@ -55,6 +55,10 @@ function(prehistoric_shader source destination)
             COMMENT "Compiling Vulkan shader ${source}")
     set(shader_outputs ${shader_outputs} "${output}" PARENT_SCOPE)
 endfunction()
+
+foreach (stage instance.vert model.frag effect.frag)
+    prehistoric_shader(presentation/${stage} presentation/${stage}.spv)
+endforeach ()
 
 foreach (stage fullscreen.vert velocity.vert velocity.frag filter.frag resolve.frag resolve_ms.frag)
     prehistoric_shader(temporal/${stage} temporal/${stage}.spv)

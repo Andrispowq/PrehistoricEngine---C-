@@ -6,6 +6,7 @@
 #include "prehistoric/application/Application.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
 #include "prehistoric/core/node/component/physics/WorldComponents.h"
+#include "prehistoric/core/node/component/ImpactSurface.h"
 
 #include <filesystem>
 #include <set>
@@ -739,8 +740,27 @@ namespace Prehistoric {
                             body->friction = component.value("friction", body->friction);
                             body->restitution = component.value("restitution", body->restitution);
                             object->AddComponent(BodyCollider::Name, body.release());
+                        } else if (type == ImpactSurface::Name) {
+                            auto surface = std::make_unique<ImpactSurface>();
+                            auto& v = surface->settings;
+                            for (int i = 0; i < std::size(surfaceNames); ++i)
+                                if (component.value("surface", "") == surfaceNames[i]) v.kind = SurfaceKind(i);
+                            v.count = std::clamp(component.value("count", v.count), 0, 40);
+                            v.lifetime = std::clamp(component.value("lifetime", v.lifetime), 0.05f, 2.f);
+                            v.radius = std::clamp(component.value("radius", v.radius), 0.01f, 0.4f);
+                            v.fade = std::clamp(component.value("fade", v.fade), 0.f, 30.f);
+                            v.gain = std::clamp(component.value("gain", v.gain), 0.f, 2.f);
+                            v.spatial = component.value("spatial", true);
+                            v.pattern = std::clamp(component.value("pattern", 0), 0, 2);
+                            v.pulse = std::clamp(component.value("pulse", v.pulse), 0.f, 1.f);
+                            object->AddComponent(ImpactSurface::Name, surface.release());
                         } else if (type == PlayerSpawn::Name) {
                             auto spawn = std::make_unique<PlayerSpawn>();
+                            spawn->firstPerson = component.value("first_person", false);
+                            spawn->modelFov = std::clamp(component.value("model_fov", 58.f), 40.f, 90.f);
+                            spawn->motion = std::clamp(component.value("motion", 1.f), 0.f, 2.f);
+                            if (component.contains("model_offset"))
+                                spawn->modelOffset = ReadWorldVector(component.at("model_offset"));
                             if (component.contains("movement"))
                             {
                                 const auto& tuning = component.at("movement");

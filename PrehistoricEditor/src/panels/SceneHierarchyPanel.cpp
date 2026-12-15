@@ -11,6 +11,7 @@
 #include "prehistoric/core/node/component/light/Light.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
 #include "prehistoric/core/node/component/physics/WorldComponents.h"
+#include "prehistoric/core/node/component/ImpactSurface.h"
 #include "prehistoric/application/Application.h"
 
 
@@ -374,6 +375,9 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
                 object->AddComponent(BodyCollider::Name, body);
             }
         }
+        using Prehistoric::ImpactSurface;
+        if (ImGui::MenuItem("Impact Surface", nullptr, false, !object->HasComponent<ImpactSurface>()))
+            object->AddComponent(ImpactSurface::Name, new ImpactSurface());
         if (ImGui::MenuItem("Player Spawn", nullptr, false, !object->HasComponent<PlayerSpawn>()))
             object->AddComponent(PlayerSpawn::Name, new PlayerSpawn());
         using Prehistoric::VolumetricSphereComponent;
@@ -549,10 +553,34 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
         ImGui::DragFloat("Friction", &body->friction, 0.01f, 0, 2, "%.2f", clamp);
         ImGui::SliderFloat("Restitution", &body->restitution, 0, 1, "%.2f", clamp);
     });
+    DrawComponent<Prehistoric::ImpactSurface>("Impact Surface", object, [](Prehistoric::Component* component)
+    {
+        using namespace Prehistoric;
+        auto& v = static_cast<ImpactSurface*>(component)->settings;
+        int kind = int(v.kind);
+        if (ImGui::Combo("Surface", &kind, surfaceNames, int(std::size(surfaceNames)))) v.kind = SurfaceKind(kind);
+        if (v.kind == SurfaceKind::Target) ImGui::SliderFloat("Target pulse", &v.pulse, 0, 1);
+        ImGui::SliderInt("Particles", &v.count, 0, 40);
+        ImGui::SliderFloat("Lifetime", &v.lifetime, 0.05f, 2);
+        ImGui::SliderFloat("Mark radius", &v.radius, 0.01f, 0.4f);
+        ImGui::SliderFloat("Mark duration", &v.fade, 0, 30);
+        ImGui::Combo("Mark", &v.pattern, "Automatic\0Spot\0Ring\0");
+        ImGui::SliderFloat("Sound gain", &v.gain, 0, 2);
+        ImGui::Checkbox("Spatial audio", &v.spatial);
+        ImGui::TextDisabled("Play preview and click this surface to test.");
+    });
     DrawComponent<Prehistoric::PlayerSpawn>("Player Spawn", object, [](Prehistoric::Component* component)
     {
         ImGui::TextWrapped("Position sets the feet. Y rotation sets the starting view.");
-        auto& movement = static_cast<Prehistoric::PlayerSpawn*>(component)->movement;
+        auto& spawn = *static_cast<Prehistoric::PlayerSpawn*>(component);
+        ImGui::Checkbox("First-person practice", &spawn.firstPerson);
+        if (spawn.firstPerson)
+        {
+            ImGui::DragFloat3("Model offset", &spawn.modelOffset.x, 0.005f);
+            ImGui::SliderFloat("Model FOV", &spawn.modelFov, 40, 90);
+            ImGui::SliderFloat("Motion", &spawn.motion, 0, 2);
+        }
+        auto& movement = spawn.movement;
         for (const auto& field : Prehistoric::movementFields)
             ImGui::DragFloat(field.label, &(movement.*field.value), 0.05f, field.minimum, field.maximum,
                              "%.2f", ImGuiSliderFlags_AlwaysClamp);

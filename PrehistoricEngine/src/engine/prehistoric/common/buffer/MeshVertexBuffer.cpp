@@ -42,7 +42,7 @@ namespace Prehistoric {
     }
 
     std::optional<uint32_t> MeshVertexBuffer::Raycast(const Vector3f &origin, const Vector3f &direction,
-                                                      FrontFace face, float &maxDistance) const {
+                                                      FrontFace face, float &maxDistance, Vector3f& normal) const {
         std::optional<uint32_t> hit;
         for (uint32_t i = 0; i < submeshCount; ++i) {
             const auto &bounds = pickBounds[i];
@@ -69,6 +69,7 @@ namespace Prehistoric {
                 if (t >= 0 && t <= maxDistance) {
                     maxDistance = t;
                     hit = i;
+                    normal = e1.cross(e2).normalise();
                 }
             }
         }

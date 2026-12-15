@@ -6,7 +6,7 @@
 namespace Prehistoric {
     Application *Application::instance = nullptr;
 
-    Application::Application(bool editor) : editorMode(editor) {
+    Application::Application(bool editor, bool firstPerson) : editorMode(editor), firstPersonMode(firstPerson) {
         if (instance)
             PR_LOG_RUNTIME_ERROR("The application already exists!\n");
 

@@ -3,6 +3,7 @@
 #include "prehistoric/core/layers/Layer.h"
 #include "prehistoric/core/scene/Scene.h"
 #include "prehistoric/core/node/movement/FirstPersonControl.h"
+#include "practice/PracticeSession.h"
 
 namespace FPS
 {
@@ -26,14 +27,11 @@ namespace FPS
         std::string pending, error;
         std::unique_ptr<Prehistoric::Scene> scene;
         std::unique_ptr<Prehistoric::FirstPersonControl> player;
-        Prehistoric::GameObject* target = nullptr;
-        Prehistoric::Vector3f originalScale;
+        std::unique_ptr<PracticeSession> practice;
         double previous = 0;
         float sensitivity = 0.002f, fov = 80;
-        static constexpr int capacity = 12;
         bool loadingDrawn = false;
         bool showPhysics = false;
-        int ammo = capacity, hits = 0;
-        float reload = 0, flash = 0;
+        bool diagnostics = false;
     };
 }

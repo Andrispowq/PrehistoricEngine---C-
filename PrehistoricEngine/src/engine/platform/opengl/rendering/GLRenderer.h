@@ -25,6 +25,7 @@
 namespace Prehistoric {
     class Water;
     class GLTemporalPass;
+    class GLPresentation;
     class EnvironmentMapRenderer;
 
     class GLRenderer : public Renderer {
@@ -36,6 +37,11 @@ namespace Prehistoric {
         virtual void PrepareRendering();
 
         virtual void EndRendering();
+        void DrawEffects();
+
+    private:
+        std::unique_ptr<GLPresentation> presentationPass;
+    public:
 
         EnvironmentMapRenderer &getEnvironmentLighting() const { return *environmentLighting; }
 

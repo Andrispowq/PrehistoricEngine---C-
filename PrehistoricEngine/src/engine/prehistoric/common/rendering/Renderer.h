@@ -1,6 +1,8 @@
 #ifndef RENDERER_H
 #define RENDERER_H
 
+#include "PresentationFrame.h"
+
 #include "prehistoric/common/rendering/DepthOfField.h"
 #include "prehistoric/common/rendering/Temporal.h"
 #include "prehistoric/common/rendering/AmbientOcclusion.h"
@@ -45,6 +47,8 @@ namespace Prehistoric {
 
         virtual ~Renderer() {
         }
+
+        PresentationFrame presentation;
 
         virtual void PrepareRendering() = 0;
 

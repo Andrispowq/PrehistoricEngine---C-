@@ -37,13 +37,18 @@ namespace FPS
         auto next = std::make_unique<Scene>(path, Rendering().getWindow(), Rendering().getCamera(),
                                             engine->getAssetManager());
         auto simulation = std::make_unique<FirstPersonControl>(*next->getSceneRoot());
+        auto session = std::make_unique<PracticeSession>(simulation->World().Spawn());
+        if (practice)
+        {
+            session->master = practice->master;
+            session->mix = practice->mix;
+            session->motion = practice->motion;
+        }
+        practice = std::move(session);
+        Rendering().getRenderer()->presentation.Clear();
         engine->SetScene(next.get());
         player = std::move(simulation);
         scene = std::move(next);
-        target = nullptr;
-        flash = reload = 0;
-        ammo = capacity;
-        hits = 0;
         error.clear();
     }
 
@@ -56,6 +61,12 @@ namespace FPS
             player->ResetMouse();
             previous = TimeSeconds();
         }
+        if (next == Screen::Paused) practice->sounds.Pause();
+        if (next == Screen::Main || next == Screen::Maps)
+        {
+            practice->sounds.Stop();
+            Rendering().getRenderer()->presentation.Clear();
+        }
         loadingDrawn = false;
         screen = next;
     }
@@ -67,6 +78,7 @@ namespace FPS
         {
             try
             {
+                PracticeSession::CheckResources(dynamic_cast<VKRenderer*>(Rendering().getRenderer()) != nullptr);
                 Load(pending);
                 Switch(Screen::Playing);
             }
@@ -99,32 +111,7 @@ namespace FPS
     void GameLayer::Play(float elapsed)
     {
         player->Update(Rendering(), elapsed, sensitivity);
-        auto* camera = Rendering().getCamera();
-        flash = std::max(0.0f, flash - elapsed);
-        if (target && flash == 0)
-        {
-            target->SetScale(originalScale);
-            target = nullptr;
-        }
-        if (reload > 0)
-        {
-            reload = std::max(0.0f, reload - elapsed);
-            if (reload == 0) ammo = capacity;
-        }
-        else if (ammo < capacity && InputInstance.IsKeyPushed(PR_KEY_R)) reload = 1.1f;
-        else if (ammo && !flash && InputInstance.IsButtonPushed(PR_MOUSE_LEFT_BUTTON))
-        {
-            --ammo;
-            flash = 0.12f;
-            auto hit = scene->Raycast(camera->getPosition(), camera->getForward() * -1.0f, 150.0f);
-            if (hit && hit->object->getName().find("Target ") == 0)
-            {
-                ++hits;
-                target = hit->object;
-                originalScale = target->getWorldTransform().getScaling();
-                target->SetScale(originalScale * 0.8f);
-            }
-        }
+        practice->Update(*scene, Rendering(), player->World(), elapsed);
     }
 
     void GameLayer::DrawHUD()
@@ -135,17 +122,17 @@ namespace FPS
                                &player->World());
         auto* draw = ImGui::GetForegroundDrawList();
         const auto center = viewport->GetCenter();
-        const auto colour = target ? IM_COL32(94,255,190,255) : IM_COL32_WHITE;
-        const float gap = flash > 0 ? 8 : 4;
-        for (float sign : {-1.0f, 1.0f})
-        {
-            draw->AddLine({center.x + sign * gap, center.y}, {center.x + sign * (gap + 7), center.y}, colour, 2);
-            draw->AddLine({center.x, center.y + sign * gap}, {center.x, center.y + sign * (gap + 7)}, colour, 2);
-        }
+        practice->DrawHUD(center.x, center.y, diagnostics);
+        const auto& state = practice->shooting;
+        const int ammo = state.ammo, hits = state.hits, capacity = state.capacity;
+        const float reload = state.reload;
         const ImVec2 origin(viewport->Pos.x + 24, viewport->Pos.y + viewport->Size.y - 64);
         draw->AddRectFilled(origin, {origin.x + 350, origin.y + 42}, IM_COL32(9,19,25,215), 4);
         const auto status = scene->getName() + "     HITS  " + std::to_string(hits) + "     " +
             (reload > 0 ? "RELOADING" : ammo ? std::to_string(ammo) + " / " + std::to_string(capacity) : "[R]  RELOAD");
+        for (int i = 0; i < capacity; ++i)
+            draw->AddRectFilled({origin.x+i*29,origin.y+40},{origin.x+i*29+26,origin.y+44},
+                                i < ammo ? IM_COL32(72,225,199,255) : IM_COL32(68,74,79,255));
         draw->AddText({origin.x + 14, origin.y + 12}, IM_COL32_WHITE, status.c_str());
     }
 
@@ -178,11 +165,11 @@ namespace FPS
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.18f, 0.22f, 1));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.13f, 0.43f, 0.43f, 1));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {32, 30});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10, 12});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10, screen == Screen::Settings ? 7.f : 12.f});
         ImGui::Begin("FPS Game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
-        ImGui::Dummy({0, view->Size.y * 0.09f});
-        ImGui::TextColored({0.36f, 0.9f, 0.75f, 1}, "PREHISTORIC ENGINE    /    0.2");
+        if (screen != Screen::Settings) ImGui::Dummy({0, view->Size.y * 0.09f});
+        ImGui::TextColored({0.36f, 0.9f, 0.75f, 1}, "PREHISTORIC ENGINE    /    0.3");
         ImGui::SetWindowFontScale(2.1f);
         ImGui::TextUnformatted(screen == Screen::Maps ? "Select map" : screen == Screen::Paused ? "Paused" :
                                screen == Screen::Settings ? "Settings" : "FPS Game");
@@ -197,6 +184,7 @@ namespace FPS
         }
         else if (screen == Screen::Settings)
         {
+            ImGui::PushItemWidth(200);
             ImGui::SliderFloat("Sensitivity", &sensitivity, 0.0005f, 0.006f, "%.4f");
             if (ImGui::SliderFloat("FOV", &fov, 55, 100, "%.0f"))
                 Rendering().getCamera()->SetProjection(fov, view->Size.x, view->Size.y);
@@ -207,6 +195,13 @@ namespace FPS
             }
             else ImGui::TextDisabled("VXGI unavailable on this device");
             ImGui::Checkbox("Physics overlay (F3)", &showPhysics);
+            ImGui::Checkbox("Impact diagnostics", &diagnostics);
+            ImGui::SliderFloat("Motion", &practice->motion, 0, 1);
+            ImGui::SliderFloat("Master", &practice->master, 0, 1);
+            ImGui::SliderFloat("Effects", &practice->mix[0], 0, 1);
+            ImGui::SliderFloat("Steps", &practice->mix[1], 0, 1);
+            ImGui::SliderFloat("Confirmation", &practice->mix[2], 0, 1);
+            ImGui::PopItemWidth();
             if (button("Back")) Switch(settingsParent);
         }
         else if (screen == Screen::Maps)

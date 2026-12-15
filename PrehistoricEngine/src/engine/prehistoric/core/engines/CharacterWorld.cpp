@@ -89,6 +89,7 @@ namespace Prehistoric
         std::vector<std::pair<JPH::BodyID, GameObject*>> moving;
         float yaw = 0;
         MovementSettings tuning;
+        PlayerSpawn* profile = nullptr;
         JPH::CharacterVirtual::ExtendedUpdateSettings traversal;
         float eye = Height - 0.15f;
         float stepOffset = 0;
@@ -120,7 +121,8 @@ namespace Prehistoric
             system.OptimizeBroadPhase();
             const auto& transform = spawn->getWorldTransform();
             yaw = JPH::DegreesToRadians(transform.getRotation().y);
-            tuning = spawn->GetComponent<PlayerSpawn>()->movement;
+            profile = spawn->GetComponent<PlayerSpawn>();
+            tuning = profile->movement;
             traversal.mWalkStairsStepUp = JPH::Vec3(0, tuning.stepHeight, 0);
             traversal.mStickToFloorStepDown = JPH::Vec3(0, -tuning.stepHeight, 0);
             JPH::CharacterVirtualSettings settings;
@@ -183,6 +185,7 @@ namespace Prehistoric
         return simulation->character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
     }
     bool CharacterWorld::Crouched() const { return simulation->crouched; }
+    PlayerSpawn& CharacterWorld::Spawn() const { return *simulation->profile; }
     const MovementSettings& CharacterWorld::Tuning() const { return simulation->tuning; }
 
     float CharacterWorld::SpawnYaw() const { return simulation->yaw; }

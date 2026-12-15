@@ -116,6 +116,7 @@ namespace Prehistoric
 
 		rend->DrawModelBatches(rend->getModels3D());
 		rend->DrawModelBatches(rend->getModelsTransparency());
+		rend->DrawEffects();
 
 		multisampleFBO->Unbind();
 		multisampleFBO->Blit(colourFBO.get(), window->getWidth(), window->getHeight(), 0, 0);

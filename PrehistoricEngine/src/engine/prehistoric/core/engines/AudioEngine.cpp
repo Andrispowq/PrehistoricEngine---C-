@@ -102,15 +102,16 @@ namespace Prehistoric {
     size_t AudioEngine::loadBuffer(const std::string &reference) {
         const std::string audioFile = CanonicalAssetReference(reference);
         int channels, sampleRate, bitsPerSample, size;
-        char *data = loadWAV(audioFile.c_str(), channels, sampleRate, bitsPerSample, size);
+        std::unique_ptr<char[]> data(loadWAV(audioFile.c_str(), channels, sampleRate, bitsPerSample, size));
 
         if (!data) {
             PR_LOG_ERROR("ERROR: Could not load wav\n");
+            return size_t(-1);
         }
 
         ALuint buffer;
         alGenBuffers(1, &buffer);
-        alBufferData(buffer, getFormat(channels, bitsPerSample), data, size, sampleRate);
+        alBufferData(buffer, getFormat(channels, bitsPerSample), data.get(), size, sampleRate);
 
         AudioBufferData buffData;
         buffData.ID = buffer;
@@ -189,8 +190,8 @@ namespace Prehistoric {
 
         int chunkid = 0;
         bool datachunk = false;
-        while (!datachunk) {
-            in.read(buffer, 4);
+        chan = samplerate = bps = size = 0;
+        while (!datachunk && in.read(buffer, 4)) {
             chunkid = convertToInt(buffer, 4);
             switch ((WavChunks) chunkid) {
                 case WavChunks::Format:
@@ -234,8 +235,16 @@ namespace Prehistoric {
             }
         }
 
+        if (!in || !datachunk || size <= 0 || samplerate <= 0 || chan <= 0 || bps <= 0) return nullptr;
+        const auto start = in.tellg();
+        in.seekg(0, std::ios::end);
+        if (in.tellg() - start < size) return nullptr;
+        in.seekg(start);
         data = new char[size];
-        in.read(data, size);
+        if (!in.read(data, size)) {
+            delete[] data;
+            return nullptr;
+        }
 
         return data;
     }

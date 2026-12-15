@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "GLRenderer.h"
+#include "GLPresentation.h"
 #include "GLTemporalPass.h"
 #include "prehistoric/core/modules/water/Water.h"
 
@@ -185,6 +186,13 @@ namespace Prehistoric {
         return false;
     }
 
+    void GLRenderer::DrawEffects()
+    {
+        if (presentation.effects.empty()) return;
+        if (!presentationPass) presentationPass = std::make_unique<GLPresentation>();
+        presentationPass->Draw(presentation.effects, camera->getViewProjectionMatrix());
+    }
+
     void GLRenderer::RenderHDR() {
         using Lighting = GLVoxelRendererPass::CompositeLighting;
         const auto &voxel = voxelPass->GetSettings();
@@ -225,6 +233,15 @@ namespace Prehistoric {
             volumetricPostProcessingPass->Render();
         }
         hdrPass->Render();
+        if (!presentation.foreground.empty())
+        {
+            if (!presentationPass) presentationPass = std::make_unique<GLPresentation>();
+            auto* image = static_cast<GLTexture*>(hdrPass->getOutputImage().pointer);
+            auto projection = Matrix4f::PerspectiveProjection(presentation.fov,
+                float(image->getWidth()) / image->getHeight(), 0.015f, 5.0f);
+            presentationPass->Draw(presentation.foreground, projection, image->getTextureID(),
+                                   image->getWidth(), image->getHeight());
+        }
     }
 
     void GLRenderer::FinishFrame() {

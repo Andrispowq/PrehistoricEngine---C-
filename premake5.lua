@@ -201,11 +201,14 @@ project "PrehistoricEditor"
     {
         "%{prj.name}/src/**.h",
         "%{prj.name}/src/**.hpp",
-        "%{prj.name}/src/**.cpp"
+        "%{prj.name}/src/**.cpp",
+        "FPSGame/src/practice/**.cpp",
+        "FPSGame/src/practice/**.h"
     }
 
     includedirs
     {
+        "FPSGame/src",
         "%{IncludeDir.GLFW}",
         "%{IncludeDir.GLAD}",
         "%{IncludeDir.ImGUI}",

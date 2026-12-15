@@ -97,8 +97,20 @@ namespace Prehistoric {
             auto face = pipeline->isBackfaceCulling() ? pipeline->getFrontFace() : FrontFace::DOUBLE_SIDED;
             if (face != FrontFace::DOUBLE_SIDED && ((scale.x < 0) ^ (scale.y < 0) ^ (scale.z < 0)))
                 face = face == FrontFace::CLOCKWISE ? FrontFace::COUNTER_CLOCKWISE : FrontFace::CLOCKWISE;
-            if (auto part = buffer->Raycast(localOrigin, localDirection, face, maxDistance))
-                hit = RaycastHit{object, *part, maxDistance, origin + ray * maxDistance};
+            Vector3f localNormal;
+            if (auto part = buffer->Raycast(localOrigin, localDirection, face, maxDistance, localNormal))
+            {
+                // Inverse transpose preserves the normal under non-uniform scale.
+                auto column = [&](int i)
+                {
+                    return Vector3f(inverse.m[i], inverse.m[i + 1], inverse.m[i + 2]).dot(localNormal);
+                };
+                auto normal = Vector3f(column(0), column(4), column(8)).normalise();
+                if (normal.dot(ray) > 0) normal = normal * -1.0f;
+                const auto* material = component->getSubmeshOverride(*part);
+                hit = RaycastHit{object, *part, maxDistance, origin + ray * maxDistance,
+                                 normal, material ? material : component->getMaterial()};
+            }
         }
         return hit;
     }
