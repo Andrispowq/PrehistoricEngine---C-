@@ -1,6 +1,7 @@
 #include "Prehistoric.h"
 #include "GameLayer.h"
 #include "prehistoric/core/scene/world/WorldSerialiser.h"
+#include <imgui_internal.h>
 
 #include <chrono>
 #include <filesystem>
@@ -13,12 +14,32 @@ namespace FPS
     class PrototypeSmoke final : public Layer
     {
     public:
-        explicit PrototypeSmoke(GameLayer& game) : game(game) {}
+        explicit PrototypeSmoke(GameLayer& game) : game(game)
+        {
+            game.Switch(GameLayer::Screen::Settings);
+        }
+
+        void ImGUIRender() override
+        {
+            if (frames != 2 || (index != 0 && index != 4)) return;
+            auto* enabled = game.VoxelGISetting();
+            if (!enabled) return;
+            Check(*enabled == (index == 4), "VXGI before toggle");
+            auto* menu = ImGui::FindWindowByName("FPS Game");
+            Check(menu != nullptr, "settings window");
+            ImGui::ActivateItem(menu->GetID("Enable VXGI"));
+        }
 
         void Update(float) override
         {
             if (frames < 4) return;
             frames = 0;
+            if (auto* enabled = game.VoxelGISetting())
+            {
+                Check(*enabled == (index != 4), "VXGI toggle and map persistence");
+                std::cout << "VXGI " << (*enabled ? "on" : "off") << std::endl;
+            }
+            else std::cout << "VXGI unavailable" << std::endl;
             auto& simulation = game.player->World();
             constexpr float dt = 1.0f / 120;
             for (int i = 0; i < 120; ++i) simulation.Step(dt, {}, false, false);
