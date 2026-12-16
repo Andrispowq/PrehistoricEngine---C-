@@ -34,7 +34,7 @@ def run(*args, cwd=None, env=None, success=True):
 
 
 def timestamps(root):
-    return {str(p.relative_to(root)): p.stat().st_mtime_ns
+    return {p.relative_to(root).as_posix(): p.stat().st_mtime_ns
             for p in root.rglob('*') if p.is_file() and p.suffix != '.d'}
 
 
@@ -76,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix='prehistoric resources ') as temporary:
     shutil.copytree(REPO / 'samples/res', source / 'samples/res')
     build = root / 'build'
     # Configuration must explain a missing SDK/compiler, not fall back to binaries.
-    isolated_env = dict(os.environ, PATH='', VULKAN_SDK=str(root / 'missing-sdk'))
+    # An empty PATH also prevents CMake from launching absolute Ninja paths on Windows.
+    isolated_env = dict(os.environ, PATH=str(root / 'empty-path'), VULKAN_SDK=str(root / 'missing-sdk'))
     diagnostic = run(shutil.which('cmake'), '-S', source / 'scripts/resources',
                      '-B', root / 'missing-compiler', '-G', 'Ninja',
                      '-DCMAKE_MAKE_PROGRAM=' + shutil.which('ninja'),
@@ -104,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix='prehistoric resources ') as temporary:
     run('cmake', '--build', experimental_build, '--target', 'Shaders')
     check_shaders(experimental_build / 'bin/engine-resources', experimental_shaders)
 
-    # Entrypoint edits rebuild only that shader; include edits rebuild the shader set.
+    # Entrypoint edits rebuild its variants. Include edits rebuild the shader set.
     fragment = source / 'PrehistoricEngine/res/shaders/vulkan/pbr/pbr.frag'
     helper = fragment.parent / 'test_include.glsl'
     helper.write_text('// include dependency\n')
@@ -115,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix='prehistoric resources ') as temporary:
     run('cmake', '--build', build, '--target', 'EngineResources')
     after_source = timestamps(resources)
     changed = {k for k in baseline if baseline[k] != after_source[k]}
-    assert changed == {'shaders/vulkan/pbr/pbr_FS.spv'}, changed
+    assert changed == {'shaders/vulkan/pbr/pbr_FS.spv', 'shaders/vulkan/pbr/pbr_counts.spv'}, changed
     helper.write_text('// changed include dependency\n')
     run('cmake', '--build', build, '--target', 'EngineResources')
     after_include = timestamps(resources)

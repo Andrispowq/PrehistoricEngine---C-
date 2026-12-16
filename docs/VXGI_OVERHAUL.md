@@ -36,7 +36,17 @@ OpenGL reuses its near radiance textures. Vulkan caches the near diffuse grid an
 
 Both backends store the other diffuse grids in two RGBA16F 3D textures, one isotropic and one with six directional chains per grid. Each 64³ grid adds about 4 MiB, or 12 MiB for Compact and 20 MiB for Interior and Outdoor beyond the previous allocation. A newly enabled cache receives the whole snapshot. Subsequent copies follow the lighting work mask, including deferred bounces. The shader clamps the stacked axis to texel centres separately at each mip before interpolating between levels. Wide cones stop at the ray exit from the outer grid. This preserves the full trace footprint and sky contribution. Occupancy, propagation and far reflection sampling still use the packed buffer.
 
-Vulkan skips back-facing point lights. With single-sample screen reflections, the lit receiver records visibility for the first ten lights in its unused radiance alpha. The main pass checks the half-float position and normal before reusing those bits. The stored integer is one plus the blocked-light mask so a cleared pixel cannot count as a hit. Unmatched receivers, extra lights, water captures and MSAA use the ordinary visibility trace.
+Vulkan skips back-facing point lights. With single-sample screen reflections, the lit receiver records visibility for the first ten lights in its unused radiance alpha. The stored integer is one plus the blocked-light mask so a cleared pixel cannot count as a hit. The main pass can identify the winning opaque surface by depth and stencil. Otherwise it checks the half-float position and normal before reusing those bits. Unmatched receivers, extra lights, water captures and MSAA use the ordinary visibility trace.
+
+### Vulkan receiver depth and point-light reuse
+
+Single-sample rendering prefers sampled D32S8 where available. This can increase depth attachment storage even with reflections off. With VXGI and screen reflections enabled, the [renderer](../PrehistoricEngine/src/engine/platform/vulkan/rendering/VKRenderer.cpp) checks that the entire opaque list participated in the lit receiver pass. Wireframe, mixed opaque lists and unsupported depth formats retain normal depth clearing. Water captures have separate depth and use the ordinary pipeline.
+
+The lit receiver stamps a stencil bit on depth passes. The main scene loads depth and stencil after the screen traces. [Opaque draws](../PrehistoricEngine/src/engine/platform/vulkan/rendering/pipeline/VKGraphicsPipeline.cpp) use the same vertex stages, transforms, coverage and order in both passes. The first equal-depth fragment consumes the bit, so a later coincident surface cannot replace it. Background pixels have no bit. Transparent and 2D draws restore their regular pipelines. Keep this invariant when changing sorting, displacement, clipping or material coverage.
+
+Only that replay pipeline specializes [PBR shading](../PrehistoricEngine/res/shaders/vulkan/pbr/shade.glsl) to trust the mask directly. It skips occluded lights before evaluating their BRDF. Visible light response, emission, ambient occlusion, indirect light and reflection corrections retain their original precision. The receiver RGB remains the reflection source. A trial composing from that half-float RGB saved about another 0.45 ms in Midnight Sponza but changed tens of thousands of pixels in brighter scenes, so it was excluded.
+
+On hardware supporting fragment stores and atomics, set `VOXEL_COUNTS=1` for Vulkan diagnostics. Each `VXVIS` row contains eight counters for lit receivers followed by the same eight for main PBR draws, per PBR shader per submitted frame. In order they count fragments passing early tests, nonfinite normals, mask matches, position misses, normal misses after a position match, point-light visibility calls, traversal iterations and exhausted traversals. Water captures are excluded. The 32-bit counters can wrap under extreme loads. Unset the variable for timing runs to remove atomics and synchronous readback.
 
 ## Measurement
 
@@ -115,6 +125,20 @@ To check the effect of the frame limit, a separate Release run used a scratch co
 | OpenGL Sponza | 32.94 → 19.42 | 41.1% | 38.01 → 23.99 | 18.85 |
 
 Quality check against pre-change shader outputs at frames 13 and 36 in each scene, separately per backend. Mean absolute differences stayed below 0.011 on an 8-bit channel scale. Vulkan's largest difference was four levels, with six pixels exceeding two levels in moving Sponza. The OpenGL maximum was two levels. This checks selected final images only. It cannot establish physical accuracy or exclude rare disocclusion, thin-wall and temporal artifacts.
+
+## Vulkan shading measurements, 2026-12-16
+
+Release, RTX 2070 SUPER, 1280 × 720, one sample, VSync and bloom off, scratch 360 FPS cap. The reference build used the previous shading path at c0a6e8f with the new diagnostic option disabled. Each column pools frames 64–255 from paired runs with the order reversed on the second pair. Sponza used three pairs with Interior, and Foundry and Courtyard used two each with Compact. All values are milliseconds, reference → updated. Captures and counters ran separately.
+
+| Scene | Median | p95 | Maximum | Receiver GPU median | Main GPU median |
+|---|---:|---:|---:|---:|---:|
+| Foundry | 3.45 → 3.38 | 4.64 → 4.62 | 5.00 → 5.88 | 0.075 → 0.066 | 0.44 → 0.40 |
+| Courtyard | 3.50 → 3.42 | 4.67 → 4.64 | 9.92 → 4.93 | 0.077 → 0.076 | 0.48 → 0.48 |
+| Midnight Sponza | 18.15 → 12.80 | 21.15 → 15.74 | 28.77 → 16.59 | 3.94 → 3.93 | 8.54 → 3.23 |
+
+Sponza's moving median fell 29.5%. The controls normally have reflections off and show small median variation. Single worst frames are noisy. On Sponza frame 36 main PBR fragments fell from 1,217,560 to 921,600. Over frames 18–39 the previous match rate was 1.21%, with about 2.51 million point-light visibility calls per frame in main shading. All visible fragments matched on replay and no main-pass point-light rays remained for the three lights. The receiver still traces them. Both paths counted 13 nonfinite normals on frame 36.
+
+Frames 13, 18, 24, 30, 36 and 39 matched byte for byte in all three stock scenes. Extra checks covered coincident geometry, the mirror, zero and eleven lights, reflections disabled, 4× MSAA, and forced reflections in brighter scenes. Two stress cases varied between reference runs (Courtyard with reflections forced on and eleven-light Sponza). Repeated reference and updated captures matched in both. These comparisons cover the sampled views and GPU only.
 
 ## Build checks
 

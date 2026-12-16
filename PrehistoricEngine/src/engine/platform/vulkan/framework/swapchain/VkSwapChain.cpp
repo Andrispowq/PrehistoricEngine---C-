@@ -128,26 +128,29 @@ namespace Prehistoric {
                                VK_IMAGE_TILING_OPTIMAL, usage, VK_SAMPLE_COUNT_1_BIT,
                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
 
-        //Create depth buffer
-        VkFormat depthFormat = FindSupportedFormat(
-            {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT},
-            VK_IMAGE_TILING_OPTIMAL,
-            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
-        );
-
-        VkImageFormatProperties depthProperties{};
-        if (vkGetPhysicalDeviceImageFormatProperties(device->getPhysicalDevice(), depthFormat, VK_IMAGE_TYPE_2D,
-                                                     VK_IMAGE_TILING_OPTIMAL,
-                                                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                                     VK_IMAGE_USAGE_SAMPLED_BIT, 0,
-                                                     &depthProperties) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Scene depth attachment is unavailable!\n");
-        }
         sceneSamples = VK_SAMPLE_COUNT_1_BIT;
-        usage = VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        for (unsigned count: GetSupportedSampleCounts()) {
+        for (unsigned count: GetSupportedSampleCounts())
+        {
             if (count <= __FrameworkConfig.windowNumSamples) sceneSamples = static_cast<VkSampleCountFlagBits>(count);
         }
+        // A stencil bit preserves the first opaque fragment at tied depths during receiver replay.
+        // Keep 32-bit depth and fall back to ordinary shading without sampled D32S8 support.
+        constexpr auto depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VkFormat formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT};
+        if (sceneSamples == VK_SAMPLE_COUNT_1_BIT) std::swap(formats[0], formats[1]);
+        VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+        for (auto candidate : formats)
+        {
+            VkImageFormatProperties supported{};
+            if (vkGetPhysicalDeviceImageFormatProperties(device->getPhysicalDevice(), candidate, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, depthUsage, 0, &supported) != VK_SUCCESS) continue;
+            if (!(supported.sampleCounts & sceneSamples) || supported.maxExtent.width < swapchainExtent.width ||
+                supported.maxExtent.height < swapchainExtent.height) continue;
+            depthFormat = candidate;
+            break;
+        }
+        if (depthFormat == VK_FORMAT_UNDEFINED) throw std::runtime_error("Scene depth attachment is unavailable");
+        usage = VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (sceneSamples != VK_SAMPLE_COUNT_1_BIT) {
             multisampleColourImage = new VKImage(device, swapchainExtent.width, swapchainExtent.height, 1, format,
                                                  VK_IMAGE_TILING_OPTIMAL, usage, sceneSamples,
@@ -155,7 +158,7 @@ namespace Prehistoric {
         }
         depthImage = new VKImage(device, swapchainExtent.width, swapchainExtent.height, 1, depthFormat,
                                  VK_IMAGE_TILING_OPTIMAL,
-                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, sceneSamples,
+                                 depthUsage, sceneSamples,
                                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
 
         VKUtil::TransitionImageLayout(device, depthImage->getImage(), depthFormat, VK_IMAGE_LAYOUT_UNDEFINED,

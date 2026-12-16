@@ -1,5 +1,8 @@
 #include "Includes.hpp"
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <iostream>
 #include "VKPBRShader.h"
 #include "platform/vulkan/rendering/VKShadowPass.h"
 #include "prehistoric/core/modules/terrain/Terrain.h"
@@ -9,6 +12,9 @@
 #include "prehistoric/application/Application.h"
 
 namespace Prehistoric {
+    // Two rows of counters, one for lit receivers and one for the main pass.
+    using VisibilityCounts = std::array<uint32_t, 16>;
+
     VKPBRShader::VKPBRShader(Window *window, bool terrain) : VKShader(window->getContext(), window->getSwapchain()),
                                                              terrain(terrain) {
         uint32_t terrainStages = 0;
@@ -29,7 +35,8 @@ namespace Prehistoric {
             AddShader(ResourceLoader::LoadShaderVK("vulkan/terrain/terrain.frag.spv"), FRAGMENT_SHADER);
         } else {
             AddShader(ResourceLoader::LoadShaderVK("vulkan/pbr/pbr_VS.spv"), VERTEX_SHADER);
-            AddShader(ResourceLoader::LoadShaderVK("vulkan/pbr/pbr_FS.spv"), FRAGMENT_SHADER);
+            AddShader(ResourceLoader::LoadShaderVK(device->CountsVoxelVisibility()
+                ? "vulkan/pbr/pbr_counts.spv" : "vulkan/pbr/pbr_FS.spv"), FRAGMENT_SHADER);
         }
         AddUniform("camera", VERTEX_SHADER | FRAGMENT_SHADER | terrainStages, UniformBuffer, 0, 0,
                    sizeof(float) * 16 * 2 + Vector4f::size());
@@ -52,6 +59,8 @@ namespace Prehistoric {
             AddUniform("reflectionDepth", FRAGMENT_SHADER, CombinedImageSampler, 0, 15, 0);
             AddUniform("screenRadiance", FRAGMENT_SHADER, CombinedImageSampler, 0, 14, 0);
             AddUniform("voxelIndirect", FRAGMENT_SHADER, CombinedImageSampler, 0, 13, 0);
+            if (device->CountsVoxelVisibility())
+                AddUniform("visibilityCounts", FRAGMENT_SHADER, StorageBuffer, 0, 16, sizeof(VisibilityCounts));
         }
 
         if (terrain) {
@@ -88,8 +97,29 @@ namespace Prehistoric {
         }
 
         descriptorPool->finalise(pipelineLayout);
+        if (!terrain && device->CountsVoxelVisibility())
+        {
+            const VisibilityCounts zero{};
+            SetUniform("visibilityCounts", zero.data(), sizeof(zero), 0);
+        }
 
         lightData = new char[Vector4f::size() * 3 * __EngineConfig.lightsMaxNumber];
+    }
+
+    void VKPBRShader::ReportVisibilityCounts() const
+    {
+        if (terrain || !device->CountsVoxelVisibility()) return;
+        auto* buffer = descriptorPool->getUniform("visibilityCounts", 0)->getBuffer();
+        void* data = nullptr;
+        if (vkMapMemory(device->getDevice(), buffer->getMemory(), 0, sizeof(VisibilityCounts), 0, &data) != VK_SUCCESS)
+            throw std::runtime_error("Could not read voxel visibility counters");
+        VisibilityCounts counts{};
+        std::memcpy(counts.data(), data, sizeof(counts));
+        std::memset(data, 0, sizeof(counts));
+        vkUnmapMemory(device->getDevice(), buffer->getMemory());
+        std::cout << "VXVIS";
+        for (auto value : counts) std::cout << " " << value;
+        std::cout << '\n';
     }
 
     VKPBRShader::~VKPBRShader() {

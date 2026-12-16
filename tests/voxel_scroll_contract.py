@@ -43,6 +43,23 @@ with tempfile.TemporaryDirectory(prefix='voxel-scroll-shaders-') as directory:
         assert block[-1]['offset'] == (16 if source == 'scroll.comp' else 112)
         if source == 'scroll.comp':
             assert {buffer['binding'] for buffer in interface['ssbos']} == {0, 1}
+    for source in ('pbr/pbr.frag', 'voxel/receiver_radiance.frag'):
+        for counters in (False, True):
+            output = work / 'visibility.spv'
+            defines = ['-DVX_VISIBILITY_COUNTS'] if counters else []
+            subprocess.run(['glslc', '--target-env=vulkan1.1', *defines, SHADERS / 'vulkan' / source,
+                            '-o', output], check=True)
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', output], check=True)
+            interface = json.loads(subprocess.check_output(['spirv-cross', output, '--reflect']))
+            storage = {item['binding']: item for item in interface['ssbos'] if item['set'] == 0}
+            assert set(storage) == ({9, 16} if counters else {9})
+            if counters:
+                assert storage[16]['block_size'] == 16 * 4
+            if source == 'pbr/pbr.frag':
+                replay = next(item for item in interface['specialization_constants'] if item['id'] == 0)
+                assert replay['type'] == 'bool' and replay['default_value'] is False
+            else:
+                assert {item['location'] for item in interface['outputs']} == {0, 1, 2}
     for filtered in (False, True):
         output = work / 'trace.spv'
         defines = ['-DVOXEL_TEXTURE_SAMPLING'] if filtered else []
@@ -54,4 +71,4 @@ with tempfile.TemporaryDirectory(prefix='voxel-scroll-shaders-') as directory:
         assert set(volumes) == (set(range(1, 11)) if filtered else {1})
         if filtered:
             assert volumes[9] == 'farRadiance' and volumes[10] == 'farDirectional'
-print('Voxel scroll ABI, geometry, injection and diffuse trace shaders passed.')
+print('Voxel scroll ABI, geometry, injection, visibility and diffuse trace shaders passed.')

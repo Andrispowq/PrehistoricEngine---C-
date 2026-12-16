@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "VKGraphicsPipeline.h"
+#include <algorithm>
 #include "platform/vulkan/rendering/shaders/pbr/VKPBRShader.h"
 
 namespace Prehistoric {
@@ -10,6 +11,7 @@ namespace Prehistoric {
     }
 
     VKGraphicsPipeline::~VKGraphicsPipeline() {
+        vkDestroyPipeline(device->getDevice(), visiblePipeline, nullptr);
         vkDestroyPipeline(device->getDevice(), graphicsPipeline, nullptr);
         vkDestroyPipeline(device->getDevice(), wireframePipeline, nullptr);
         vkDestroyPipeline(device->getDevice(), receiverPipeline, nullptr);
@@ -22,15 +24,16 @@ namespace Prehistoric {
         BindPipeline(buffer, false);
     }
 
-    void VKGraphicsPipeline::BindPipeline(CommandBuffer *buffer, bool wireframe, bool receivers,
-                                          bool withRadiance) const {
+    void VKGraphicsPipeline::BindPipeline(CommandBuffer* buffer, bool wireframe, VKMeshPass pass) const {
         VKPipeline::BindPipeline(buffer);
 
         if (buffer) {
-            vkCmdBindPipeline(((VKCommandBuffer *) buffer)->getCommandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              receivers
-                                  ? (withRadiance ? litReceiverPipeline : receiverPipeline)
-                                  : (wireframe && wireframePipeline ? wireframePipeline : graphicsPipeline));
+            VkPipeline selected = wireframe && wireframePipeline ? wireframePipeline : graphicsPipeline;
+            if (pass == VKMeshPass::Receiver) selected = receiverPipeline;
+            if (pass == VKMeshPass::LitReceiver) selected = litReceiverPipeline;
+            if (pass == VKMeshPass::Visible) selected = visiblePipeline;
+            vkCmdBindPipeline(static_cast<VKCommandBuffer*>(buffer)->getCommandBuffer(),
+                              VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
             vbo->Bind(buffer);
         }
     }
@@ -51,6 +54,8 @@ namespace Prehistoric {
 
     void VKGraphicsPipeline::RecreatePipeline() {
         VKPipeline::RecreatePipeline();
+        vkDestroyPipeline(device->getDevice(), visiblePipeline, nullptr);
+        visiblePipeline = VK_NULL_HANDLE;
 
         vkDestroyPipeline(device->getDevice(), graphicsPipeline, nullptr);
         vkDestroyPipeline(device->getDevice(), wireframePipeline, nullptr);
@@ -206,23 +211,36 @@ namespace Prehistoric {
         }
 
         if (dynamic_cast<VKPBRShader *>(shader) && topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) {
+            const auto sceneDepth = depthStencil;
+            const auto* originalStages = shader->GetShaderStages();
+            std::vector<VkPipelineShaderStageCreateInfo> stages(originalStages, originalStages + pipelineInfo.stageCount);
+            pipelineInfo.pStages = stages.data();
+            const auto fragment = std::find_if(stages.begin(), stages.end(), [](const auto& stage)
+            {
+                return stage.stage == VK_SHADER_STAGE_FRAGMENT_BIT;
+            });
+            if (fragment == stages.end()) throw std::runtime_error("Missing PBR fragment shader");
+            const auto mainModule = fragment->module;
             for (bool lit: {false, true}) {
-                auto code = ResourceLoader::LoadShaderVK(
-                    lit ? "vulkan/voxel/receiver_radiance.spv" : "vulkan/voxel/receiver.spv");
+                const char* radiance = device->CountsVoxelVisibility()
+                    ? "vulkan/voxel/receiver_counts.spv" : "vulkan/voxel/receiver_radiance.spv";
+                auto code = ResourceLoader::LoadShaderVK(lit ? radiance : "vulkan/voxel/receiver.spv");
                 VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 moduleInfo.codeSize = code.size();
                 moduleInfo.pCode = reinterpret_cast<const uint32_t *>(code.data());
                 VkShaderModule module{};
                 if (vkCreateShaderModule(device->getDevice(), &moduleInfo, nullptr, &module) != VK_SUCCESS)
                     throw std::runtime_error("Could not create the VXGI receiver shader");
-                auto stages = std::vector<VkPipelineShaderStageCreateInfo>(shader->GetShaderStages(),
-                                                                           shader->GetShaderStages() + pipelineInfo.
-                                                                           stageCount);
-                for (auto &stage: stages)
-                    if (stage.stage == VK_SHADER_STAGE_FRAGMENT_BIT) stage.module = module;
-                pipelineInfo.pStages = stages.data();
+                fragment->module = module;
                 colorBlending.attachmentCount = lit ? 3 : 2;
                 pipelineInfo.renderPass = lit ? renderpass->getReceiverPass() : renderpass->getRenderPass();
+                if (lit && renderpass->CanLoadReceiverDepth())
+                {
+                    depthStencil.stencilTestEnable = VK_TRUE;
+                    depthStencil.front = depthStencil.back = {
+                        VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS, 1, 1, 1
+                    };
+                }
                 auto result = vkCreateGraphicsPipelines(device->getDevice(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
                                                         lit ? &litReceiverPipeline : &receiverPipeline);
                 vkDestroyShaderModule(device->getDevice(), module, nullptr);
@@ -230,7 +248,26 @@ namespace Prehistoric {
             }
             colorBlending.attachmentCount = 2;
             pipelineInfo.renderPass = renderpass->getRenderPass();
-            pipelineInfo.pStages = shader->GetShaderStages();
+            fragment->module = mainModule;
+            if (renderpass->CanLoadReceiverDepth())
+            {
+                // Replay the same draw order. Consume the coverage bit on the first depth match,
+                // preserving LESS semantics for coincident surfaces and excluding clear-depth pixels.
+                depthStencil.depthWriteEnable = VK_FALSE;
+                depthStencil.depthCompareOp = VK_COMPARE_OP_EQUAL;
+                depthStencil.front = depthStencil.back = {
+                    VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_EQUAL, 1, 1, 1
+                };
+                const VkBool32 visibleReceiver = VK_TRUE;
+                const VkSpecializationMapEntry entry{0, 0, sizeof(visibleReceiver)};
+                const VkSpecializationInfo specialization{1, &entry, sizeof(visibleReceiver), &visibleReceiver};
+                fragment->pSpecializationInfo = &specialization;
+                if (vkCreateGraphicsPipelines(device->getDevice(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
+                                              &visiblePipeline) != VK_SUCCESS)
+                    throw std::runtime_error("Could not create the visible surface pipeline");
+            }
+            pipelineInfo.pStages = originalStages;
+            depthStencil = sceneDepth;
         }
 
         VkPhysicalDeviceFeatures features{};

@@ -111,7 +111,8 @@ namespace Prehistoric {
 
         void PrepareDescriptors();
 
-        void ProcessDraws(VKCommandBuffer *buffer, const CaptureConstants *capture = nullptr, bool receivers = false);
+        void ProcessDraws(VKCommandBuffer* buffer, const CaptureConstants* capture = nullptr,
+                          VKMeshPass pass = VKMeshPass::Scene);
 
         std::vector<Water *> waters;
 

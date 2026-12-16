@@ -17,6 +17,7 @@ namespace Prehistoric
 	public:
 		VKPBRShader(Window* window, bool terrain = false);
 		virtual ~VKPBRShader();
+		void ReportVisibilityCounts() const;
 
 		virtual void BindGlobalSets() const;
 		virtual void BindTextureSets(uint32_t descriptor_index = 0) const;

@@ -18,6 +18,7 @@
 #include "platform/vulkan/framework/context/VKContext.h"
 #include "platform/vulkan/framework/swapchain/VKSwapchain.h"
 #include "platform/vulkan/rendering/shaders/VkShader.h"
+#include "platform/vulkan/rendering/shaders/pbr/VKPBRShader.h"
 
 #include "prehistoric/core/resources/AssetManager.h"
 
@@ -178,6 +179,13 @@ namespace Prehistoric {
         if (frameReady) {
             PR_PROFILE("Submitting");
             window->Render(getDrawCommandBuffer());
+            auto* gpu = static_cast<VKDevice*>(window->getContext()->getDevices());
+            if (gpu->CountsVoxelVisibility() && !voxelView)
+            {
+                vkQueueWaitIdle(gpu->getGraphicsQueue().getQueue());
+                for (const auto& entry : frameDescriptors)
+                    if (auto* pbr = dynamic_cast<VKPBRShader*>(entry.first)) pbr->ReportVisibilityCounts();
+            }
             CommitTemporalFrame();
         }
 
@@ -262,7 +270,7 @@ namespace Prehistoric {
             auto* timers = voxelGI ? &renderpass->Voxels(voxelResolution, true) : nullptr;
             if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, false);
             renderpass->BeginVoxelReceivers(buffer, screenSpaceReflections);
-            ProcessDraws(buffer, nullptr, true);
+            ProcessDraws(buffer, nullptr, screenSpaceReflections ? VKMeshPass::LitReceiver : VKMeshPass::Receiver);
             vkCmdEndRenderPass(buffer->getCommandBuffer());
             if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, true);
             if (screenSpaceReflections) renderpass->BoundReflectionDepth(buffer, *this);
@@ -300,11 +308,20 @@ namespace Prehistoric {
         }
         if (voxelGI)
             renderpass->Voxels(voxelResolution, true).Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, false);
+        // The entire opaque list must have taken part in the lit receiver pass, in the same order.
+        const bool replay = voxelGI && screenSpaceReflections && !isWireframeMode() &&
+            renderpass->CanLoadReceiverDepth() && !models_3d.empty() &&
+            std::all_of(models_3d.begin(), models_3d.end(), [](const auto& batch)
+            {
+                return static_cast<VKGraphicsPipeline*>(batch.first)->HasVoxelReceiver();
+            });
+        const bool sampleDepth = UseTemporalEffects() || depthOfField.active() || !getVolumetricSpheres().empty();
+        using Depth = VKRenderpass::Depth;
         renderpass->BeginRenderpass(buffer, swapchain->getClearColour(), nullptr,
-                                    UseTemporalEffects() || depthOfField.active() || !getVolumetricSpheres().empty());
+                                    replay ? Depth::LoadReceiver : (sampleDepth ? Depth::Sample : Depth::Discard));
         background->Draw(buffer->getCommandBuffer(), camera,
                          atmosphere, environmentPreviewLod);
-        ProcessDraws(buffer);
+        ProcessDraws(buffer, nullptr, replay ? VKMeshPass::Visible : VKMeshPass::Scene);
         renderpass->DrawPresentation(buffer->getCommandBuffer(), *this, false);
         if (voxelGI)
             renderpass->Voxels(voxelResolution, true).Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, true);
@@ -323,6 +340,14 @@ namespace Prehistoric {
         VKCommandBuffer *buffer = getDrawCommandBuffer();
         if (auto *ui = Application::Get().getImGuiLayer()) ui->Draw();
         vkCmdEndRenderPass(buffer->getCommandBuffer());
+        if (static_cast<VKDevice*>(window->getContext()->getDevices())->CountsVoxelVisibility())
+        {
+            VkMemoryBarrier readback{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            readback.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            readback.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(buffer->getCommandBuffer(), VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &readback, 0, nullptr, 0, nullptr);
+        }
         buffer->UnbindBuffer();
     }
 
@@ -358,7 +383,8 @@ namespace Prehistoric {
         }
     }
 
-    void VKRenderer::ProcessDraws(VKCommandBuffer *buffer, const CaptureConstants *capture, bool receivers) {
+    void VKRenderer::ProcessDraws(VKCommandBuffer* buffer, const CaptureConstants* capture, VKMeshPass pass) {
+        const bool receivers = pass == VKMeshPass::Receiver || pass == VKMeshPass::LitReceiver;
         // Each shader owns its descriptor pool. Both traversals assign the same slots.
         std::unordered_map<VKShader *, uint32_t> objectSlots;
         Material *fallback = nullptr;
@@ -372,7 +398,7 @@ namespace Prehistoric {
                 shader = nullptr;
                 return;
             }
-            if (buffer) graphics->BindPipeline(buffer, wireframe, receivers, screenSpaceReflections);
+            if (buffer) graphics->BindPipeline(buffer, wireframe, pass);
         };
         uint32_t lastSelected = 0;
         auto beginScene = [&](Pipeline *pipeline) {
@@ -432,6 +458,7 @@ namespace Prehistoric {
         };
         VisitBatches(models_3d, beginScene, material, object, end);
         if (capture || receivers) return;
+        pass = VKMeshPass::Scene;
         VisitBatches(models_transparency, beginScene, material, object, end);
         for (const auto &[pipeline, objects]: models_2d) {
             begin(pipeline, false);

@@ -19,6 +19,8 @@ namespace Prehistoric {
     class VKSwapchain;
     class VKImage;
 
+    enum class VKMeshPass { Scene, Receiver, LitReceiver, Visible };
+
     class VKRenderpass {
     public:
         VKRenderpass(VKDevice *device, VKSwapchain *swapchain, VkImageView flareAtlas);
@@ -26,8 +28,10 @@ namespace Prehistoric {
         virtual ~VKRenderpass();
         void DrawPresentation(VkCommandBuffer command, VKRenderer& renderer, bool foreground);
 
-        void BeginRenderpass(VKCommandBuffer *commandBuffer, Vector4f clearColour,
-                             const VKFramebuffer *target = nullptr, bool sampleDepth = false);
+        enum class Depth { Discard, Sample, LoadReceiver };
+        void BeginRenderpass(VKCommandBuffer* commandBuffer, Vector4f clearColour,
+                             const VKFramebuffer* target = nullptr, Depth depth = Depth::Discard);
+        bool CanLoadReceiverDepth() const { return sceneWithReceiverDepth != VK_NULL_HANDLE; }
 
         struct WaterTargets {
             std::unique_ptr<VKTexture> reflection, refraction;
@@ -134,6 +138,7 @@ namespace Prehistoric {
         VkPipeline reflectionDepthPipeline{};
         VkRenderPass renderpass{};
         VkRenderPass sceneWithReadableDepth{};
+        VkRenderPass sceneWithReceiverDepth{};
         VkRenderPass bloomPass{};
         VkRenderPass presentPass{};
         VkDescriptorSetLayout hdrSetLayout{};

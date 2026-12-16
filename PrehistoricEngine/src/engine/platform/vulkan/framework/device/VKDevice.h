@@ -39,6 +39,7 @@ namespace Prehistoric
 		std::vector<const char*> getOptionalExtensionsSupported() const;
 
 		VkSampleCountFlagBits getSampleCount() const { return msaaSamples; }
+		bool CountsVoxelVisibility() const { return countVoxelVisibility; }
 
 	private:
 		//Utility functions for picking GPU
@@ -62,6 +63,7 @@ namespace Prehistoric
 		std::vector<const char*> optionalDeviceExtensions;
 
 		VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+		bool countVoxelVisibility = false;
 	};
 };
 

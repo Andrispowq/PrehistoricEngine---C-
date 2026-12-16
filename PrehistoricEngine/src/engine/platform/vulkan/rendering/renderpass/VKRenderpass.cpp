@@ -245,6 +245,17 @@ namespace Prehistoric {
         if (resolve) scene.pResolveAttachments = resolves;
         uint32_t count = resolve ? 5 : 3;
         sceneWithReadableDepth = CreatePass(device->getDevice(), scene, count, attachments);
+        if (!resolve && depth.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
+        {
+            // The lit receiver publishes depth and a coverage bit. Load both after the screen traces.
+            attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            attachments[2].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            attachments[2].initialLayout = depth.finalLayout;
+            sceneWithReceiverDepth = CreatePass(device->getDevice(), scene, count, attachments);
+            attachments[2] = depth;
+            depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+        }
         // Water captures and frames without media have no depth consumer.
         attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         attachments[2].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -630,19 +641,22 @@ namespace Prehistoric {
         vkDestroyRenderPass(handle, presentPass, nullptr);
         vkDestroyRenderPass(handle, bloomPass, nullptr);
         vkDestroyRenderPass(handle, sceneWithReadableDepth, nullptr);
+        vkDestroyRenderPass(handle, sceneWithReceiverDepth, nullptr);
         vkDestroyRenderPass(handle, receiverPass, nullptr);
         vkDestroyRenderPass(handle, renderpass, nullptr);
     }
 
-    void VKRenderpass::BeginRenderpass(VKCommandBuffer *commandBuffer, Vector4f clearColour,
-                                       const VKFramebuffer *target, bool sampleDepth) {
+    void VKRenderpass::BeginRenderpass(VKCommandBuffer* commandBuffer, Vector4f clearColour,
+                                       const VKFramebuffer* target, Depth depth) {
         VkClearValue clear[4]{};
         clear[0].color = {clearColour.x, clearColour.y, clearColour.z, clearColour.w};
         clear[1].color.float32[3] = target ? 0.0f : 1.0f; // Emission alpha stores unobstructed sky coverage.
         clear[2].depthStencil = {1, 0};
         VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         const bool receivers = target && target == litReceiverFramebuffer;
-        info.renderPass = receivers ? receiverPass : (sampleDepth ? sceneWithReadableDepth : renderpass);
+        info.renderPass = receivers ? receiverPass : renderpass;
+        if (depth == Depth::Sample) info.renderPass = sceneWithReadableDepth;
+        if (depth == Depth::LoadReceiver) info.renderPass = sceneWithReceiverDepth;
         const auto *framebuffer = target ? target : sceneFramebuffer;
         info.framebuffer = framebuffer->getFramebuffer();
         info.renderArea.extent = framebuffer->getExtent();
@@ -770,7 +784,7 @@ namespace Prehistoric {
         }
         if (withRadiance && !litReceiverFramebuffer) {
             receiverRadiance = CreateImage(extent, VK_SAMPLE_COUNT_1_BIT)->getImageView();
-            // The main scene clears these multisample and depth attachments again after the receiver pass.
+            // Compatible single-sample opaque draws can reuse this depth attachment in the main pass.
             VkImageView views[] = {
                 msaa ? swapchain->getColourImage()->getImageView() : receiverImages[0],
                 msaa ? emissionTarget->getImageView() : receiverImages[1],

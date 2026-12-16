@@ -13,6 +13,8 @@ int voxelGridSize() { return int(voxelOptions.x); }
 #include "../../shared/voxel/cascades.glsl"
 
 #ifndef VOXEL_RECEIVER
+// Only the ordered depth/stencil replay pipeline guarantees the same opaque winner.
+layout(constant_id = 0) const bool visibleReceiver = false;
 #define SSR_DEPTH_BOUNDS
 layout(binding = 15) uniform sampler2D reflectionDepth;
 layout(binding = 14) uniform sampler2D screenRadiance;
@@ -34,8 +36,41 @@ bool occluderPosition(ivec2 pixel, ivec2 size, out vec3 position)
 #include "../../shared/postProcessing/screen_reflection.glsl"
 #endif
 
+#ifdef VX_VISIBILITY_COUNTS
+layout(early_fragment_tests) in;
+layout(std430, binding = 16) buffer VisibilityCounts { uint counts[16]; };
+#ifdef LIT_RECEIVER
+const int counterBase = 0;
+#else
+const int counterBase = 8;
+#endif
+void countVisibility(int slot, uint amount)
+{
+    if (waterView.eyeAndCapture.w == 0.0) atomicAdd(counts[counterBase + slot], amount);
+}
+#endif
+
+bool pointOccluded(vec3 normal, vec3 direction, float distanceToLight)
+{
+    #ifdef VX_VISIBILITY_COUNTS
+    vxIterations = 0u;
+    vxExhausted = false;
+    #endif
+    bool occluded = voxelVisibility(position_FS, normal, direction, distanceToLight) == 0.0;
+    #ifdef VX_VISIBILITY_COUNTS
+    countVisibility(5, 1u);
+    countVisibility(6, vxIterations);
+    if (vxExhausted) countVisibility(7, 1u);
+    #endif
+    return occluded;
+}
+
 void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occlusion, vec3 N, float emission)
 {
+    #ifdef VX_VISIBILITY_COUNTS
+    countVisibility(0, 1u);
+    if (any(isnan(N)) || any(isinf(N))) countVisibility(1, 1u);
+    #endif
 	vec3 V = normalize((waterView.eyeAndCapture.w != 0.0 ? waterView.eyeAndCapture.xyz : cameraPosition) - position_FS);
 	vec3 R = reflect(-V, N);
 
@@ -55,21 +90,37 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
     const int maskLights = 10;
     int blocked = 0;
     #ifndef VOXEL_RECEIVER
-    bool reuseVisibility = aoSettings.w > 0.0 && waterView.eyeAndCapture.w == 0.0 && numberOfLights > 0;
+    bool reuseVisibility = visibleReceiver ||
+        (aoSettings.w > 0.0 && waterView.eyeAndCapture.w == 0.0 && numberOfLights > 0);
     if (reuseVisibility)
     {
         ivec2 pixel = ivec2(gl_FragCoord.xy);
         blocked = int(texelFetch(screenRadiance, pixel, 0).a) - 1;
-        vec3 receiver = texelFetch(positionMetallic, pixel, 0).xyz;
-        vec3 normal = texelFetch(normals, pixel, 0).xyz;
-        reuseVisibility = blocked >= 0 && packHalf2x16(receiver.xy) == packHalf2x16(position_FS.xy) &&
-            packHalf2x16(vec2(receiver.z, normal.x)) == packHalf2x16(vec2(position_FS.z, N.x)) &&
-            packHalf2x16(normal.yz) == packHalf2x16(N.yz);
+        if (!visibleReceiver)
+        {
+            vec3 receiver = texelFetch(positionMetallic, pixel, 0).xyz;
+            vec3 normal = texelFetch(normals, pixel, 0).xyz;
+            reuseVisibility = blocked >= 0 && packHalf2x16(receiver.xy) == packHalf2x16(position_FS.xy) &&
+                packHalf2x16(vec2(receiver.z, normal.x)) == packHalf2x16(vec2(position_FS.z, N.x)) &&
+                packHalf2x16(normal.yz) == packHalf2x16(N.yz);
+            #ifdef VX_VISIBILITY_COUNTS
+            bool samePosition = packHalf2x16(receiver.xy) == packHalf2x16(position_FS.xy) &&
+                packHalf2x16(vec2(receiver.z, 0)) == packHalf2x16(vec2(position_FS.z, 0));
+            if (!reuseVisibility && blocked >= 0) countVisibility(samePosition ? 4 : 3, 1u);
+            #endif
+        }
+        #ifdef VX_VISIBILITY_COUNTS
+        if (reuseVisibility && numberOfLights > 0) countVisibility(2, 1u);
+        #endif
     }
     #endif
     // reflectance equation
 	for(int i = 0; i < numberOfLights; ++i)
     {
+        #ifndef VOXEL_RECEIVER
+        bool masked = reuseVisibility && i < maskLights;
+        if (masked && (blocked & (1 << i)) != 0) continue;
+        #endif
         // calculate per-light radiance
         vec3 L = normalize(lights.position[i].xyz - position_FS);
 
@@ -81,17 +132,13 @@ void shadeSurface(vec3 albedoColour, float metallic, float roughness, float occl
         if (traceOptions.y != 0)
         {
             #ifdef LIT_RECEIVER
-            if (voxelVisibility(position_FS, N, L, dist) == 0.0)
+            if (pointOccluded(N, L, dist))
             {
                 if (i < maskLights) blocked |= 1 << i;
                 continue;
             }
             #else
-            if (reuseVisibility && i < maskLights)
-            {
-                if ((blocked & (1 << i)) != 0) continue;
-            }
-            else if (voxelVisibility(position_FS, N, L, dist) == 0.0) continue;
+            if (!masked && pointOccluded(N, L, dist)) continue;
             #endif
         }
         Lo += directPbrLight(N, V, L, F0, albedoColour, metallic, roughness, radiance);

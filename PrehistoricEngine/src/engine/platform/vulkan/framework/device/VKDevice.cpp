@@ -2,6 +2,7 @@
 #include "VKDevice.h"
 
 #include <cstring>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "prehistoric/application/Application.h"
@@ -99,6 +100,12 @@ namespace Prehistoric {
         if (!deviceFeatures.fillModeNonSolid)
             PR_LOG_MESSAGE("Wireframe unavailable on this Vulkan device (fillModeNonSolid).\n");
         deviceFeatures.geometryShader = supportedFeatures.geometryShader;
+        if (std::getenv("VOXEL_COUNTS"))
+        {
+            countVoxelVisibility = supportedFeatures.fragmentStoresAndAtomics;
+            deviceFeatures.fragmentStoresAndAtomics = countVoxelVisibility;
+            if (!countVoxelVisibility) PR_LOG_MESSAGE("Voxel visibility counters require fragment atomics.\n");
+        }
 
         //Portability devices require this extension when they advertise it.
         uint32_t extensionCount = 0;

@@ -143,6 +143,10 @@ vec2 vxCascadeIntersection(vec3 p, vec3 ray, vec4 b)
     return vec2(max(lo.x, max(lo.y, lo.z)), min(hi.x, min(hi.y, hi.z)));
 }
 // Hierarchical empty-space traversal. Never jump over a finer cascade when entering it.
+#ifdef VX_VISIBILITY_COUNTS
+uint vxIterations = 0u;
+bool vxExhausted = false;
+#endif
 bool vxCascadeHit(vec3 start, vec3 direction, float limit, out float distance, out int hitCascade,
         out ivec3 hitCell, out bool exhausted)
 {
@@ -154,6 +158,9 @@ bool vxCascadeHit(vec3 start, vec3 direction, float limit, out float distance, o
     float end = min(limit, outer.y);
     for (int iteration = 0; iteration < 512 && distance < end; ++iteration)
     {
+        #ifdef VX_VISIBILITY_COUNTS
+        ++vxIterations;
+        #endif
         vec3 p = start + ray * distance;
         int c = vxCascadeAt(p, 0.0);
         if (c < 0) return false;
@@ -188,6 +195,9 @@ bool vxCascadeHit(vec3 start, vec3 direction, float limit, out float distance, o
         distance += max(0.0, stepSize) + cell * 0.002;
     }
     exhausted = distance < end;
+    #ifdef VX_VISIBILITY_COUNTS
+    vxExhausted = exhausted;
+    #endif
     return false;
 }
 vec4 vxCascadeTrace(vec3 position, vec3 normal, vec3 direction, float slope)
