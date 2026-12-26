@@ -1,6 +1,7 @@
 #include "Includes.hpp"
 #include "prehistoric/core/resources/EngineResources.h"
 #include "WorldLoader.h"
+#include "WorldValidation.h"
 #include "ProceduralWorld.h"
 
 #include "prehistoric/application/Application.h"
@@ -436,32 +437,24 @@ namespace Prehistoric {
         }
     }
 
-    void WorldLoader::LoadWorldJSON(const std::string &worldFile, GameObject *root) {
+    static void ReadTransform(const nlohmann::json& record, GameObject& object, const char* scale)
+    {
+        const auto it = record.find("transform");
+        if (it == record.end()) return;
+        if (it->contains("position")) object.SetPosition(ReadWorldVector(it->at("position")));
+        if (it->contains("rotation")) object.SetRotation(ReadWorldVector(it->at("rotation")));
+        if (it->contains(scale)) object.SetScale(ReadWorldVector(it->at(scale)));
+    }
+
+    void WorldLoader::LoadWorldJSON(const std::string& worldFile, GameObject* root)
+    {
         PR_PROFILE("Loading world from .json file");
 
-        std::ifstream file;
-        file.open(worldFile.c_str(), std::ios::ate);
-
-        AssetManager *man = manager->getAssetManager();
-
-        if (file.is_open()) {
-            std::string contents;
-            size_t size = file.tellg();
-            contents.resize(size);
-            file.seekg(0);
-            file.read(&contents[0], size);
-
-            nlohmann::json file_json = nlohmann::json::parse(contents);
-            unsigned skyCount = file_json.value("environment_map", std::string{}).empty() ? 0 : 1;
-            for (const auto &object: file_json["world_objects"]) {
-                const auto type = object.value("type", std::string{});
-                if (type == "scattering_atmosphere" || type == "environment_map") {
-                    if (!object.value("enabled", true)) throw std::runtime_error("World sky cannot be disabled");
-                    ++skyCount;
-                }
-            }
-            if (skyCount > 1 || (file_json.value("sky_schema", 0) == 1 && skyCount != 1))
-                throw std::runtime_error("World must declare exactly one sky source: " + worldFile);
+        if (std::ifstream file(worldFile); file)
+        {
+            auto file_json = nlohmann::json::parse(file);
+            auto layout = ValidateWorldJSON(file_json);
+            auto* man = manager->getAssetManager();
             sceneName = file_json["name"];
             environmentMap = file_json.value("environment_map", std::string{});
             if (auto value = file_json.find("temporal"); value != file_json.end() && value->is_object()) {
@@ -505,8 +498,8 @@ namespace Prehistoric {
             }
 
             {
-                std::vector<nlohmann::json> models_list = file_json["models"];
-                for (auto &model: models_list) {
+                for (const auto& model : file_json.at("models"))
+                {
                     std::string name = model["name"];
                     std::string directory = model["directory"];
                     int front_face = model["front-face"];
@@ -537,9 +530,7 @@ namespace Prehistoric {
                 size_t count;
                 VertexBuffer **pointers = (VertexBuffer **) man->getVertexBufferLoader()->GetLoadedPointers(count);
 
-                if (count != meshNames.size()) {
-                    PR_LOG_ERROR("The loaded VertexBuffer count isn't equal to the requested VertexBuffer count!\n");
-                }
+                if (count != meshNames.size()) throw std::runtime_error("Unexpected world mesh count");
 
                 for (int i = 0; i < meshNames.size(); i++) {
                     models.insert(std::make_pair(meshNames[i],
@@ -552,8 +543,8 @@ namespace Prehistoric {
             }
 
             {
-                std::vector<nlohmann::json> textures_list = file_json["textures"];
-                for (auto &texture: textures_list) {
+                for (const auto& texture : file_json.at("textures"))
+                {
                     std::string name = texture["name"];
                     std::string directory = texture["directory"];
 
@@ -574,9 +565,7 @@ namespace Prehistoric {
                 size_t count;
                 Texture **pointers = (Texture **) man->getTextureLoader()->GetLoadedPointers(count);
 
-                if (count != textureNames.size()) {
-                    PR_LOG_ERROR("The loaded VertexBuffer count isn't equal to the requested VertexBuffer count!\n");
-                }
+                if (count != textureNames.size()) throw std::runtime_error("Unexpected world texture count");
 
                 for (int i = 0; i < textureNames.size(); i++) {
                     textures.insert(std::make_pair(textureNames[i],
@@ -589,15 +578,15 @@ namespace Prehistoric {
             }
 
             {
-                std::vector<nlohmann::json> materials_list = file_json["materials"];
-                for (auto &element: materials_list) {
+                for (const auto& element : file_json.at("materials"))
+                {
                     std::string nameMat = element["name"];
-                    std::vector<nlohmann::json> contents = element["contents"];
 
-                    Material *material = new Material(man);
+                    auto material = std::make_unique<Material>(man);
                     material->setName(nameMat);
 
-                    for (auto &content: contents) {
+                    for (const auto& content : element.at("contents"))
+                    {
                         std::string name = content["name"];
                         std::string type = content["type"];
 
@@ -607,13 +596,12 @@ namespace Prehistoric {
                             if (name.size() < 3 || name.compare(name.size() - 3, 3, "Map") != 0) name += "Map";
                             material->addTexture(name, textures.at(value));
                         } else if (type == "vec4") {
-                            std::vector<float> value = content["value"];
+                            const auto value = content.at("value").get<std::array<float, 4>>();
                             material->addVector4f(name, Vector4f(value[0], value[1], value[2], value[3]));
                         } else if (type == "vec3") {
-                            std::vector<float> value = content["value"];
-                            material->addVector3f(name, Vector3f(value[0], value[1], value[2]));
+                            material->addVector3f(name, ReadWorldVector(content.at("value")));
                         } else if (type == "vec2") {
-                            std::vector<float> value = content["value"];
+                            const auto value = content.at("value").get<std::array<float, 2>>();
                             material->addVector2f(name, Vector2f(value[0], value[1]));
                         } else if (type == "float") {
                             float value = content["value"];
@@ -624,53 +612,33 @@ namespace Prehistoric {
                         }
                     }
 
-                    materials.insert(std::make_pair(nameMat, manager->storeMaterial(material)));
+                    materials.insert(std::make_pair(nameMat, manager->storeMaterial(material.release())));
                 }
             }
 
             {
-                nlohmann::json root_contents = file_json["root"];
-                std::vector<nlohmann::json> root_children = root_contents["children"];
-                std::map<std::string, std::unique_ptr<GameObject> > pending;
-                std::map<std::string, GameObject *> objects;
-                std::map<std::string, std::string> parents;
-                for (auto &root_child: root_children) {
-                    std::string name = root_child["name"];
-                    nlohmann::json transform = root_child["transform"];
-                    std::vector<nlohmann::json> components = root_child["components"];
-
-                    if (pending.count(name)) throw std::runtime_error("Duplicate object name: " + name);
+                const auto& root_children = file_json.at("root").at("children");
+                std::map<std::string, std::unique_ptr<GameObject>> pending;
+                std::map<std::string, GameObject*> objects;
+                for (const auto& root_child : root_children)
+                {
+                    const auto name = root_child.at("name").get<std::string>();
                     auto owned = ReadProceduralObject(root_child, window, manager);
-                    GameObject *object = owned.get();
+                    auto* object = owned.get();
                     objects[name] = object;
-                    parents[name] = root_child.value("parent", std::string{});
                     object->setEnabled(root_child.value("enabled", true));
                     object->setName(name);
 
-                    if (transform.contains("position")) {
-                        std::vector<float> position = transform["position"];
-                        object->SetPosition({position[0], position[1], position[2]});
-                    }
-                    if (transform.contains("rotation")) {
-                        std::vector<float> rotation = transform["rotation"];
-                        object->SetRotation({rotation[0], rotation[1], rotation[2]});
-                    }
-                    if (transform.contains("scaling")) {
-                        std::vector<float> scaling = transform["scaling"];
-                        object->SetScale({scaling[0], scaling[1], scaling[2]});
-                    }
+                    ReadTransform(root_child, *object, "scaling");
 
-                    for (auto &component: components) {
-                        std::string type = component["type"];
+                    for (const auto& component : root_child.at("components"))
+                    {
+                        const auto type = component.at("type").get<std::string>();
 
                         if (type == "Renderer") {
                             std::string modelName = component["model"];
                             // Older Vulkan editor saves omitted the PBR shader name.
                             std::string shaderName = component.value("shader", std::string("pbr"));
-                            if (shaderName != "pbr") {
-                                PR_LOG_ERROR("Unsupported world renderer shader '%s'.\n", shaderName.c_str());
-                                continue;
-                            }
                             std::string materialName = component["material"];
 
                             VertexBufferHandle vbo = models.at(modelName);
@@ -697,7 +665,7 @@ namespace Prehistoric {
                                 pipelines.emplace(std::make_pair(modelName + "," + shaderName, pipeline));
                             }
 
-                            RendererComponent *rendererComponent = new RendererComponent(
+                            auto rendererComponent = std::make_unique<RendererComponent>(
                                 window, manager, pipeline, material);
                             if (auto records = component.find("submesh_overrides"); records != component.end()) {
                                 auto *mesh = rendererComponent->getMeshBuffer();
@@ -719,15 +687,14 @@ namespace Prehistoric {
                                     part->getFloats()[EMISSION] = record.at("emission");
                                 }
                             }
-                            object->AddComponent(RENDERER_COMPONENT, rendererComponent);
+                            object->AddComponent(RENDERER_COMPONENT, rendererComponent.release());
                         } else if (type == "Light") {
-                            std::vector<float> colour = component["colour"];
+                            const auto colour = ReadWorldVector(component.at("colour"));
                             float intensity = component["intensity"];
                             float range = component["range"];
 
-                            Light *light = new Light(Vector3f(colour[0], colour[1], colour[2]), intensity, range,
-                                                     component.value("illuminate", true),
-                                                     component.value("cast_shadows", false));
+                            auto* light = new Light(colour, intensity, range, component.value("illuminate", true),
+                                                    component.value("cast_shadows", false));
                             object->AddComponent(LIGHT_COMPONENT, light);
                         } else if (type == BodyCollider::Box || type == BodyCollider::Sphere) {
                             auto body = std::make_unique<BodyCollider>();
@@ -772,28 +739,23 @@ namespace Prehistoric {
                             }
                             object->AddComponent(PlayerSpawn::Name, spawn.release());
                         } else if (type == VolumetricSphereComponent::Name) {
-                            auto *sphere = new VolumetricSphereComponent();
+                            auto sphere = std::make_unique<VolumetricSphereComponent>();
                             sphere->setRadius(component.value("radius", sphere->getRadius()));
                             sphere->setDensity(component.value("density", sphere->getDensity()));
                             sphere->setAnisotropy(component.value("anisotropy", sphere->getAnisotropy()));
                             if (const auto tint = component.find("tint"); tint != component.end()) {
                                 sphere->setTint(ReadWorldVector(*tint));
                             }
-                            object->AddComponent(VolumetricSphereComponent::Name, sphere);
+                            object->AddComponent(VolumetricSphereComponent::Name, sphere.release());
                         }
                     }
 
                     pending.emplace(name, std::move(owned));
                 }
-                for (const auto &[name, parent]: parents) {
-                    std::set<std::string> visited{name};
-                    for (auto ancestor = parent; !ancestor.empty(); ancestor = parents.at(ancestor)) {
-                        if (!parents.count(ancestor) || !visited.insert(ancestor).second)
-                            throw std::runtime_error("Missing or cyclic object parent: " + name);
-                    }
-                }
-                for (auto &[name, object]: pending) {
-                    auto *parent = parents.at(name).empty() ? root : objects.at(parents.at(name));
+                for (auto& [name, object] : pending)
+                {
+                    const auto& parentName = layout.parents.at(name);
+                    auto* parent = parentName.empty() ? root : objects.at(parentName);
                     parent->AddChild(name, object.get());
                     object.release();
                 }
@@ -811,7 +773,8 @@ namespace Prehistoric {
                     if (sun_name.empty()) {
                         auto orbitingSun = Atmosphere::CreateSun();
                         sun = orbitingSun.get();
-                        root->AddChild("sun", orbitingSun.release());
+                        root->AddChild(ReserveObjectName(layout.names, "sun"), sun);
+                        orbitingSun.release();
                     } else {
                         sun = dynamic_cast<GameObject *>(root->getChild(sun_name));
                         if (!sun || !sun->GetComponent<Light>()) {
@@ -821,33 +784,29 @@ namespace Prehistoric {
                         }
                     }
 
-                    Atmosphere *atmosphere = new Atmosphere();
+                    auto atmosphere = std::make_unique<Atmosphere>();
                     atmosphere->setSun(sun->GetComponent<Light>());
-                    root->AddChild(name, atmosphere);
+                    root->AddChild(name, atmosphere.get());
+                    atmosphere.release();
                 } else if (type == "environment_map") {
                     auto environment = std::make_unique<EnvironmentMap>(world_object.at("asset").get<std::string>());
-                    if (const auto transform = world_object.find("transform"); transform != world_object.end()) {
-                        auto vec = [&](const char *key, Vector3f fallback) {
-                            if (!transform->contains(key)) return fallback;
-                            const auto &v = transform->at(key);
-                            return Vector3f(v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>());
-                        };
-                        environment->SetPosition(vec("position", 0));
-                        environment->SetRotation(vec("rotation", 0));
-                        environment->SetScale(vec("scale", 1));
-                    }
-                    root->AddChild(name, environment.release());
+                    ReadTransform(world_object, *environment, "scale");
+                    root->AddChild(name, environment.get());
+                    environment.release();
                 } else if (type == "terrain") {
                     std::string config = world_object["config"];
 
                     Camera *camera = Application::Get().getEngineLayer()->getRenderingEngine()->getCamera();
-                    Terrain *terrain = new Terrain(window, camera, manager, directoryConfigs + config);
+                    auto terrain = std::make_unique<Terrain>(window, camera, manager, directoryConfigs + config);
                     terrain->UpdateQuadtree();
-                    root->AddChild(name, terrain);
+                    root->AddChild(name, terrain.get());
+                    terrain.release();
                 }
             }
-        } else {
-            PR_LOG_ERROR("Could not open world file %s!\n", worldFile.c_str());
+        }
+        else
+        {
+            throw std::runtime_error("Cannot open world " + worldFile);
         }
     }
 };

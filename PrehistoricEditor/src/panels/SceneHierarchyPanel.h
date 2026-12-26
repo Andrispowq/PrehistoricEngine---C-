@@ -19,6 +19,7 @@ public:
     void InvalidateSelectionContext() {
         revealSelection = false;
         selectionContext = nullptr;
+        editingName = nullptr;
         selectedSubmesh.reset();
     }
 
@@ -38,6 +39,8 @@ private:
 
     void DrawSubmesh(Prehistoric::RendererComponent &component, uint32_t index);
 
+    void DrawAddComponent(Prehistoric::GameObject* object);
+
     void DrawComponents(Prehistoric::GameObject *object);
 
 private:
@@ -45,6 +48,8 @@ private:
     std::optional<uint32_t> selectedSubmesh;
     Prehistoric::Scene *scene;
     std::string actionError;
+    Prehistoric::GameObject* editingName = nullptr;
+    std::vector<char> nameBuffer;
     Prehistoric::GameObject *root;
     Prehistoric::GameObject *selectionContext = nullptr;
 };

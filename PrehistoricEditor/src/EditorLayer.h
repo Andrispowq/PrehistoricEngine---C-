@@ -3,7 +3,7 @@
 
 #include "prehistoric/core/layers/Layer.h"
 #include "prehistoric/core/events/Event.h"
-#include "Prehistoric/core/scene/Scene.h"
+#include "prehistoric/core/scene/Scene.h"
 
 #include "panels/SceneHierarchyPanel.h"
 #include "prehistoric/core/node/movement/FirstPersonControl.h"
@@ -68,6 +68,7 @@ private:
     std::chrono::steady_clock::time_point lastUpdate;
     std::unique_ptr<FPS::PracticeSession> practice;
     std::string previewError;
+    std::string worldError;
     bool startPreview = false;
     bool showPhysics = false;
 

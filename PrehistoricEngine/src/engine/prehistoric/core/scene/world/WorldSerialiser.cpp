@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "WorldSerialiser.h"
+#include "WorldValidation.h"
 #include "ProceduralWorld.h"
 
 #include "prehistoric/core/node/component/renderer/RendererComponent.h"
@@ -12,23 +13,52 @@
 #include "prehistoric/application/Application.h"
 
 #include <json.hpp>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
 
 namespace Prehistoric {
-    static bool IsGeneratedNode(Node *node) {
-        for (; node; node = node->getParent())
-            if (node->IsGenerated()) return true;
-        return false;
+    static void WriteWorld(const std::filesystem::path& destination, const std::string& contents)
+    {
+        // Create exclusively beside the destination so replacement stays on one filesystem.
+        auto temporary = destination;
+        temporary += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+#ifdef _WIN32
+        auto* file = _wfopen(temporary.c_str(), L"wbx");
+#else
+        auto* file = std::fopen(temporary.c_str(), "wbx");
+#endif
+        if (!file) throw std::runtime_error("Cannot create temporary world for " + destination.string());
+        try
+        {
+            const auto written = std::fwrite(contents.data(), 1, contents.size(), file);
+            if (std::fclose(file) != 0 || written != contents.size())
+            {
+                throw std::runtime_error("Could not write world " + destination.string());
+            }
+            std::filesystem::rename(temporary, destination);
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            throw;
+        }
     }
 
-    void WorldSerialiser::SerialiseWorldJSON(const std::string &worldFile, Scene *scene) {
-        GameObject *root = scene->getSceneRoot();
+    void WorldSerialiser::SerialiseWorldJSON(const std::string& worldFile, Scene* scene)
+    {
+        auto* root = scene->getSceneRoot();
         sceneName = scene->getName();
+        scene->ValidateSky();
+        models.clear();
+        textures.clear();
+        materials.clear();
         ListResources(root);
         const auto resources = manager->getAssetManager()->getIDMap();
 
         nlohmann::json file_json;
         file_json["name"] = sceneName;
-        scene->ValidateSky();
         file_json["sky_schema"] = 1;
         file_json["temporal"] = {
             {"motion_blur", scene->temporal.motionBlur},
@@ -184,7 +214,7 @@ namespace Prehistoric {
             std::vector<GameObject *> children = root->getAllChildren();
             // Flat records retain explicit parent links and world-space transforms.
             for (auto child: children) {
-                if (IsGeneratedNode(child)) continue;
+                if (child->IsGeneratedBranch()) continue;
                 if (const auto *environment = dynamic_cast<const EnvironmentMap *>(child)) {
                     const auto &transform = environment->getWorldTransform();
                     auto vec = [](const Vector3f &value) { return nlohmann::json::array({value.x, value.y, value.z}); };
@@ -350,18 +380,8 @@ namespace Prehistoric {
             file_json["world_objects"] = worldObjects;
         }
 
-        std::fstream file;
-        file.open(worldFile.c_str(), std::ios::out);
-
-        if (file.is_open()) {
-            std::string result = file_json.dump(4);
-            file.write(&result[0], result.size());
-
-            file.flush();
-            file.close();
-        } else {
-            PR_LOG_ERROR("Could not open world file %s!\n", worldFile.c_str());
-        }
+        ValidateWorldJSON(file_json);
+        WriteWorld(worldFile, file_json.dump(4));
     }
 
     void WorldSerialiser::ListResources(GameObject *root) {
@@ -372,7 +392,7 @@ namespace Prehistoric {
         std::vector<std::string> modelLocations;
         std::vector<std::string> textureLocation;
         for (auto child: children) {
-            if (IsGeneratedNode(child)) continue;
+            if (child->IsGeneratedBranch()) continue;
             if (child->HasComponent<RendererComponent>()) {
                 RendererComponent *renderer = child->GetComponent<RendererComponent>();
                 if (renderer->IsGenerated()) continue;

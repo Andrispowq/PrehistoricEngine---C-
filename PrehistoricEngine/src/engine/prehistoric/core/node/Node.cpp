@@ -12,6 +12,25 @@ namespace Prehistoric {
         return nullptr;
     }
 
+    bool Node::IsGeneratedBranch() const
+    {
+        for (auto* node = this; node; node = node->parent)
+        {
+            if (node->IsGenerated()) return true;
+        }
+        return false;
+    }
+
+    void Node::setName(const std::string& value)
+    {
+        if (value == name) return;
+        if (!sceneOwner && !IsGeneratedBranch())
+        {
+            if (auto* scene = GetScene()) scene->CheckName(value);
+        }
+        name = value;
+    }
+
     void Node::setEnabled(bool value) {
         if (!value && !sceneOwner) {
             if (auto *scene = GetScene()) scene->CheckRemoval(this);
@@ -37,19 +56,24 @@ namespace Prehistoric {
         }
     }
 
-    Node *Node::AddChild(const std::string &key, Node *child) {
+    Node* Node::AddChild(const std::string& key, Node* child)
+    {
         if (Scene::IsSky(this)) throw std::runtime_error("Sky objects cannot own child objects");
         if (!child || child->parent) throw std::runtime_error("Child is already attached or null");
-        if (auto *scene = GetScene()) scene->CheckAttach(child);
-        child->parent = this;
-        child->setName(key);
+        child->name = key;
+        if (!child->IsGenerated() && !IsGeneratedBranch())
+        {
+            if (auto* scene = GetScene()) scene->PrepareAttachment(*child);
+        }
 
-        GUID guid = GenerateGUID(key);
+        GUID guid = GenerateGUID(child->name);
 
         // The time/name GUID can collide when sibling patches are built in the same update.
-        while (!children.try_emplace(guid, child).second) {
+        while (!children.try_emplace(guid, child).second)
+        {
             ++guid;
         }
+        child->parent = this;
         return child;
     }
 

@@ -11,12 +11,7 @@ namespace Prehistoric {
     struct TerrainVoxelParameters {
         std::array<float, 16> model{};
         std::array<float, 4> grid{}, eye{}, tiling{}, heights{};
-        std::array<std::array < float, 4>
-        ,
-        3
-        >
-        mrot {
-        };
+        std::array<std::array<float, 4>, 3> mrot {};
         std::array<float, 4> emission{}, region{}, options{};
 
         bool operator==(const TerrainVoxelParameters &other) const;

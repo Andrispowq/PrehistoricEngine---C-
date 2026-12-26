@@ -61,7 +61,9 @@ namespace Prehistoric {
 
         void ValidateSky() const;
 
-        void CheckAttach(const Node *node) const;
+        void PrepareAttachment(Node& child) const;
+
+        void CheckName(const std::string& value) const;
 
         void CheckRemoval(const Node *node) const;
 

@@ -100,10 +100,8 @@ void SceneHierarchyPanel::CreateProceduralObject(bool terrain) {
             object = std::make_unique<Water>(rendering->getWindow(), camera, core->getAssetManager(),
                                              Vector3f(center.x, camera->getPosition().y - 10.0f, center.z));
         }
-        std::string name = base;
-        for (unsigned suffix = 2; root->getChild(name); ++suffix) name = base + " " + std::to_string(suffix);
         auto *placed = object.get();
-        scene->AddGameObject(name, placed);
+        scene->AddGameObject(base, placed);
         object.release();
         SelectViewportHit(placed, std::nullopt);
         rendering->getRenderer()->ResetTemporalHistory();
@@ -345,20 +343,8 @@ static void DrawVec3Control(const std::string &label, Prehistoric::Vector3f &val
     ImGui::PopID();
 }
 
-void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
-    auto oldTag = object->getName();
-    auto &tag = object->getName();
-
-    char buffer[256];
-    memset(buffer, 0, sizeof(buffer));
-    std::strncpy(buffer, tag.c_str(), sizeof(buffer));
-    if (ImGui::InputText("##Tag", buffer, sizeof(buffer))) {
-        tag = std::string(buffer);
-    }
-
-    ImGui::SameLine();
-    ImGui::PushItemWidth(-1);
-
+void SceneHierarchyPanel::DrawAddComponent(Prehistoric::GameObject* object)
+{
     if (ImGui::Button("Add Component"))
         ImGui::OpenPopup("AddComponent");
 
@@ -426,8 +412,42 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
 
         ImGui::EndPopup();
     }
+}
 
-    if (Prehistoric::Scene::IsSky(object)) {
+void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject* object)
+{
+    if (editingName != object)
+    {
+        const auto& name = object->getName();
+        nameBuffer.assign(name.begin(), name.end());
+        nameBuffer.resize(name.size() + 256, '\0');
+    }
+    ImGui::PushID(object);
+    const bool submitted = ImGui::InputText("##Tag", nameBuffer.data(), nameBuffer.size(),
+                                             ImGuiInputTextFlags_EnterReturnsTrue);
+    editingName = ImGui::IsItemActive() ? object : nullptr;
+    if (submitted || ImGui::IsItemDeactivatedAfterEdit())
+    {
+        try
+        {
+            object->setName(nameBuffer.data());
+            actionError.clear();
+        }
+        catch (const std::exception& error)
+        {
+            actionError = error.what();
+            editingName = nullptr;
+        }
+    }
+    ImGui::PopID();
+    ImGui::PushItemWidth(-1);
+    if (!Prehistoric::Scene::IsSky(object))
+    {
+        ImGui::SameLine();
+        DrawAddComponent(object);
+    }
+    else
+    {
         if (auto *environment = dynamic_cast<Prehistoric::EnvironmentMap *>(object)) {
             ImGui::TextWrapped("HDR: %s", environment->GetAsset().c_str());
             if (ImGui::Button("Choose HDR file")) {
@@ -444,10 +464,8 @@ void SceneHierarchyPanel::DrawComponents(Prehistoric::GameObject *object) {
                     auto sky = std::make_unique<Prehistoric::Atmosphere>();
                     auto sun = Prehistoric::Atmosphere::CreateSun();
                     sky->setSun(sun->GetComponent<Prehistoric::Light>());
-                    std::string name = "Atmosphere Sun";
-                    for (unsigned n = 2; root->getChild(name); ++n) name = "Atmosphere Sun " + std::to_string(n);
-                    auto *sunObject = sun.get();
-                    root->AddChild(name, sun.release());
+                    auto* sunObject = root->AddChild("Atmosphere Sun", sun.get());
+                    sun.release();
                     try { scene->ReplaceSky(std::move(sky)); } catch (...) {
                         root->RemoveChild(sunObject);
                         throw;

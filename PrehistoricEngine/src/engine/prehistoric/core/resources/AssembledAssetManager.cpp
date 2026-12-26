@@ -154,4 +154,59 @@ namespace Prehistoric {
 
         return handle;
     }
+
+    AssetLoadScope::AssetLoadScope(AssembledAssetManager& manager)
+        : manager(manager), firstPipeline(manager.pipeline_ID), firstMaterial(manager.material_ID),
+          firstBuffer(manager.manager->vertexBuffer_ID), firstShader(manager.manager->shader_ID),
+          firstTexture(manager.manager->texture_ID)
+    {
+        // A temporary cache hit must not evict an existing, currently unreferenced asset.
+        // Entries stay valid across unordered_map rehashes while the extra reference is held.
+        auto remember = [&](auto& entries)
+        {
+            for (auto& [id, entry] : entries)
+            {
+                if (entry.second == 0) pinned.push_back(&entry.second);
+            }
+        };
+        remember(manager.pipelines);
+        remember(manager.materials);
+        remember(manager.manager->vertexBuffers);
+        remember(manager.manager->shaders);
+        remember(manager.manager->textures);
+        for (auto* count : pinned)
+        {
+            ++*count;
+        }
+    }
+
+    template<typename Asset, typename Manager, typename Entries>
+    static void DiscardUnused(Manager& manager, Entries& entries, size_t first)
+    {
+        for (auto it = entries.begin(); it != entries.end();)
+        {
+            auto current = it++;
+            if (current->first < first || current->second.second != 0) continue;
+            // Use the ordinary final release to invalidate the corresponding lookup key too.
+            manager.template addReference<Asset>(current->first);
+            manager.template removeReference<Asset>(current->first);
+        }
+    }
+
+    AssetLoadScope::~AssetLoadScope()
+    {
+        if (!committed)
+        {
+            auto& assets = *manager.manager;
+            DiscardUnused<Pipeline>(manager, manager.pipelines, firstPipeline);
+            DiscardUnused<Material>(manager, manager.materials, firstMaterial);
+            DiscardUnused<VertexBuffer>(assets, assets.vertexBuffers, firstBuffer);
+            DiscardUnused<Shader>(assets, assets.shaders, firstShader);
+            DiscardUnused<Texture>(assets, assets.textures, firstTexture);
+        }
+        for (auto* count : pinned)
+        {
+            --*count;
+        }
+    }
 };

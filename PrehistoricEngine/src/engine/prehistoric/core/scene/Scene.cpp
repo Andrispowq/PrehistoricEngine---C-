@@ -1,21 +1,39 @@
 #include "Includes.hpp"
 #include "Scene.h"
+#include "world/WorldValidation.h"
 #include "prehistoric/application/Application.h"
 
 #include <filesystem>
 #include <set>
 
 namespace Prehistoric {
-    Scene::Scene(const std::string &worldFile, Window *window, Camera *camera, AssembledAssetManager *manager)
-        : window(window), camera(camera), manager(manager) {
+    static std::set<std::string> AuthoredNames(const GameObject& root, bool skipSky = false)
+    {
+        std::set<std::string> names;
+        for (auto* object : root.getAllChildren())
+        {
+            if (object->IsGeneratedBranch() || (skipSky && Scene::IsSky(object))) continue;
+            names.insert(object->getName());
+        }
+        return names;
+    }
+
+    Scene::Scene(const std::string& worldFile, Window* window, Camera* camera, AssembledAssetManager* manager)
+        : window(window), camera(camera), manager(manager)
+    {
+        std::optional<AssetLoadScope> load;
+        if (std::filesystem::path(worldFile).extension() == ".json") load.emplace(*manager);
         auto rootOwner = std::make_unique<GameObject>();
         sceneRoot = rootOwner.get();
 
         WorldLoader loader(window, manager);
 
-        if (std::filesystem::path(worldFile).extension() == ".json") {
+        if (load)
+        {
             loader.LoadWorldJSON(worldFile, sceneRoot);
-        } else {
+        }
+        else
+        {
             loader.LoadWorld(worldFile, sceneRoot);
         }
 
@@ -29,36 +47,36 @@ namespace Prehistoric {
         temporal = loader.temporal;
         initialCamera = loader.initialCamera;
         if (!GetSky())
-            sceneRoot->AddChild("Environment", new EnvironmentMap(loader.environmentMap.empty()
-                                                                      ? __EnvironmentMapConfig.environmentMapLocation
-                                                                      : loader.environmentMap));
+        {
+            const auto& asset = loader.environmentMap.empty() ? __EnvironmentMapConfig.environmentMapLocation
+                                                               : loader.environmentMap;
+            auto environment = std::make_unique<EnvironmentMap>(asset);
+            auto names = AuthoredNames(*sceneRoot);
+            sceneRoot->AddChild(ReserveObjectName(names, "Environment"), environment.get());
+            environment.release();
+        }
         else if (!loader.environmentMap.empty())
+        {
             throw std::runtime_error("World declares both an atmosphere/environment object and environment_map");
+        }
         ValidateSky();
+        auto collect = [](const auto& source, auto& destination)
+        {
+            destination.reserve(source.size());
+            for (const auto& [key, handle] : source)
+            {
+                destination.push_back(handle);
+            }
+        };
+        collect(loader.textures, textures);
+        collect(loader.materials, materials);
+        collect(loader.models, models);
+        collect(loader.shaders, shaders);
+        collect(loader.pipelines, pipelines);
+
         sceneRoot->sceneOwner = this;
         rootOwner.release();
-
-        auto tex = loader.textures;
-        for (auto elem: tex) {
-            textures.push_back(elem.second);
-        }
-        auto mat = loader.materials;
-        for (auto elem: mat) {
-            materials.push_back(elem.second);
-        }
-
-        auto model = loader.models;
-        for (auto elem: model) {
-            models.push_back(elem.second);
-        }
-        auto sha = loader.shaders;
-        for (auto elem: sha) {
-            shaders.push_back(elem.second);
-        }
-        auto pip = loader.pipelines;
-        for (auto elem: pip) {
-            pipelines.push_back(elem.second);
-        }
+        if (load) load->Commit();
     }
 
     Scene::~Scene() {
@@ -125,12 +143,18 @@ namespace Prehistoric {
         return nullptr;
     }
 
-    void Scene::ValidateSky() const {
+    void Scene::ValidateSky() const
+    {
         unsigned count = 0;
         const auto objects = sceneRoot->getAllChildren();
-        for (auto *object: objects) {
+        for (auto* object : objects)
+        {
             if (!IsSky(object)) continue;
             ++count;
+            for (const auto& [key, component] : object->getComponents())
+            {
+                if (!component->IsGenerated()) throw std::runtime_error("Sky components cannot be saved");
+            }
             for (Node *node = object; node != sceneRoot; node = node->getParent())
                 if (!node->isEnabled()) throw std::runtime_error("World sky source must be enabled");
             if (auto *sky = dynamic_cast<Atmosphere *>(object)) {
@@ -142,10 +166,27 @@ namespace Prehistoric {
         if (count != 1) throw std::runtime_error("World must contain exactly one atmosphere or environment map");
     }
 
-    void Scene::CheckAttach(const Node *node) const {
-        if (replacingSky) return;
-        if (IsSky(node)) throw std::runtime_error("Use ReplaceSky to change the world's sky source");
-        for (const auto &[id, child]: node->getChildrenByID()) CheckAttach(child);
+    void Scene::CheckName(const std::string& value) const
+    {
+        if (value.empty()) throw std::runtime_error("Object names cannot be empty");
+        if (AuthoredNames(*sceneRoot).count(value)) throw std::runtime_error("Duplicate object name: " + value);
+    }
+
+    void Scene::PrepareAttachment(Node& child) const
+    {
+        // Parent and procedural references share a single namespace across the entire file.
+        auto names = AuthoredNames(*sceneRoot, replacingSky);
+        auto prepare = [&](auto& visit, Node& node) -> void
+        {
+            if (node.IsGenerated()) return;
+            if (IsSky(&node) && !replacingSky) throw std::runtime_error("Use ReplaceSky to change the sky");
+            node.name = ReserveObjectName(names, node.name);
+            for (auto& [id, nested] : node.children)
+            {
+                visit(visit, *nested);
+            }
+        };
+        prepare(prepare, child);
     }
 
     void Scene::CheckRemoval(const Node *node) const {
@@ -210,25 +251,20 @@ namespace Prehistoric {
         replacingSky = false;
     }
 
-    GameObject *Scene::Duplicate(GameObject &object) {
+    GameObject* Scene::Duplicate(GameObject& object)
+    {
         if (object.GetScene() != this || &object == sceneRoot)
+        {
             throw std::runtime_error("Only objects belonging to this world can be duplicated");
-        CheckAttach(&object);
+        }
+        if (IsSky(&object)) throw std::runtime_error("Cannot duplicate the sky");
         auto copy = object.Clone();
-        std::set<std::string> names;
-        for (auto *child: sceneRoot->getAllChildren()) names.insert(child->getName());
-        auto unique = [&](const std::string &original) {
-            const auto base = original + " copy";
-            auto name = base;
-            for (unsigned suffix = 2; names.count(name); ++suffix) name = base + " " + std::to_string(suffix);
-            names.insert(name);
-            return name;
-        };
-        const auto name = unique(object.getName());
-        for (auto *child: copy->getAllChildren())
-            if (!child->IsGenerated()) child->setName(unique(child->getName()));
-        auto *result = copy.get();
-        object.getParent()->AddChild(name, copy.get());
+        for (auto* child : copy->getAllChildren())
+        {
+            if (!child->IsGeneratedBranch()) child->setName(child->getName() + " copy");
+        }
+        auto* result = copy.get();
+        object.getParent()->AddChild(object.getName() + " copy", result);
         copy.release();
         return result;
     }

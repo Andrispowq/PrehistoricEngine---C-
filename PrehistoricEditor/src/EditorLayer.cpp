@@ -14,7 +14,7 @@
 #include "prehistoric/common/util/PlatformUtils.h"
 #include "prehistoric/core/resources/AssembledAssetManager.h"
 
-#include "Prehistoric/core/scene/world/WorldSerialiser.h"
+#include "prehistoric/core/scene/world/WorldSerialiser.h"
 
 EditorLayer::EditorLayer(std::unique_ptr<Prehistoric::Scene> scene)
     : scene(std::move(scene)), root(this->scene->getSceneRoot()) {
@@ -240,6 +240,7 @@ void EditorLayer::ImGUIRender() {
 
         if (ImGui::MenuItem("Play movement / practice")) startPreview = true;
         ImGui::MenuItem("Colliders", nullptr, &showPhysics);
+        if (!worldError.empty()) ImGui::TextColored({1, 0.6f, 0.3f, 1}, "%s", worldError.c_str());
         if (!previewError.empty()) ImGui::TextColored({1, 0.6f, 0.3f, 1}, "%s", previewError.c_str());
         ImGui::EndMenuBar();
     }
@@ -599,51 +600,53 @@ void EditorLayer::OnEvent(Prehistoric::Event &e) {
 
 void EditorLayer::NewButton() {
     scene->ClearObjects();
+    worldError.clear();
     scenePanel->InvalidateSelectionContext();
 }
 
-void EditorLayer::OpenButton() {
-    std::optional<std::string> scene_string = Prehistoric::FileDialogues::Get()->OpenFile(
-        "World file(*.json)\0*.json\0");
-    if (scene_string.has_value()) {
-        std::string val = scene_string.value();
+void EditorLayer::OpenButton()
+{
+    auto path = Prehistoric::FileDialogues::Get()->OpenFile("World file(*.json)\0*.json\0");
+    if (!path) return;
 
-        Prehistoric::CoreEngine *coreEngine = Prehistoric::Application::Get().getEngineLayer();
-        Prehistoric::RenderingEngine *renderingEngine = coreEngine->getRenderingEngine();
-
-        Prehistoric::Window *window = renderingEngine->getWindow();
-        Prehistoric::Camera *camera = renderingEngine->getCamera();
-        Prehistoric::AssembledAssetManager *manager = coreEngine->getAssetManager();
-
-        std::unique_ptr<Prehistoric::Scene> next;
-        try { next = std::make_unique<Prehistoric::Scene>(val, window, camera, manager); } catch (const std::exception &
-            error) {
-            PR_LOG_WARNING("Could not open world: %s\n", error.what());
-            return;
-        }
-        coreEngine->SetScene(next.get());
-        scene = std::move(next);
-
-        root = scene->getSceneRoot();
-        scenePanel->SetContext(scene.get());
-        scenePanel->InvalidateSelectionContext();
+    auto* core = Prehistoric::Application::Get().getEngineLayer();
+    auto* rendering = core->getRenderingEngine();
+    std::unique_ptr<Prehistoric::Scene> next;
+    try
+    {
+        next = std::make_unique<Prehistoric::Scene>(*path, rendering->getWindow(), rendering->getCamera(),
+                                                    core->getAssetManager());
+        worldError.clear();
     }
+    catch (const std::exception& error)
+    {
+        worldError = std::string("Could not open world: ") + error.what();
+        PR_LOG_WARNING("%s\n", worldError.c_str());
+        return;
+    }
+    core->SetScene(next.get());
+    scene = std::move(next);
+    root = scene->getSceneRoot();
+    scenePanel->SetContext(scene.get());
 }
 
-void EditorLayer::SaveButton() {
-    Prehistoric::CoreEngine *coreEngine = Prehistoric::Application::Get().getEngineLayer();
-    Prehistoric::RenderingEngine *renderingEngine = coreEngine->getRenderingEngine();
+void EditorLayer::SaveButton()
+{
+    auto path = Prehistoric::FileDialogues::Get()->SaveFile("World file(*.json)\0*.json\0");
+    if (!path) return;
 
-    Prehistoric::Window *window = renderingEngine->getWindow();
-    Prehistoric::Camera *camera = renderingEngine->getCamera();
-    Prehistoric::AssembledAssetManager *manager = coreEngine->getAssetManager();
-
-    std::optional<std::string> new_file_sel = Prehistoric::FileDialogues::Get()->SaveFile(
-        "World file(*.json)\0*.json\0");
-    if (!new_file_sel) return;
-
-    Prehistoric::WorldSerialiser serialiser(window, manager);
-    serialiser.SerialiseWorldJSON(new_file_sel.value(), scene.get());
+    try
+    {
+        auto* core = Prehistoric::Application::Get().getEngineLayer();
+        Prehistoric::WorldSerialiser serialiser(core->getRenderingEngine()->getWindow(), core->getAssetManager());
+        serialiser.SerialiseWorldJSON(*path, scene.get());
+        worldError.clear();
+    }
+    catch (const std::exception& error)
+    {
+        worldError = std::string("Could not save world: ") + error.what();
+        PR_LOG_WARNING("%s\n", worldError.c_str());
+    }
 }
 
 void EditorLayer::QuitButton() {

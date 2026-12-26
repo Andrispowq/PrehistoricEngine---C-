@@ -135,6 +135,7 @@ namespace Prehistoric {
         AssetManager *getAssetManager() { return manager.get(); }
 
     private:
+        friend class AssetLoadScope;
         Window *window;
 
         std::unique_ptr<AssetManager> manager;
@@ -164,6 +165,23 @@ namespace Prehistoric {
         //These values are just for reference, so I'll mark it as TODO
         constexpr static size_t PipelinesSize = 40;
         constexpr static size_t MaterialsSize = 30;
+    };
+
+    // Declare before the provisional scene so its components release their references first.
+    class AssetLoadScope
+    {
+    public:
+        explicit AssetLoadScope(AssembledAssetManager& manager);
+        ~AssetLoadScope();
+        AssetLoadScope(const AssetLoadScope&) = delete;
+        AssetLoadScope& operator=(const AssetLoadScope&) = delete;
+        void Commit() { committed = true; }
+
+    private:
+        AssembledAssetManager& manager;
+        size_t firstPipeline, firstMaterial, firstBuffer, firstShader, firstTexture;
+        std::vector<uint32_t*> pinned;
+        bool committed = false;
     };
 };
 

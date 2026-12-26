@@ -52,9 +52,9 @@ namespace Prehistoric {
         bool IsGenerated() const { return generated; }
         void SetGenerated(bool value) { generated = value; }
 
-        inline std::string getName() const { return name; }
-        inline std::string &getName() { return name; }
-        inline void setName(const std::string &name) { this->name = name; }
+        bool IsGeneratedBranch() const;
+        const std::string& getName() const { return name; }
+        void setName(const std::string& value);
 
         std::unordered_map<GUID, Node *> getChildrenByID() const;
 

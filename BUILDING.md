@@ -26,13 +26,14 @@ Pop-Location
 
 Select Play and a map. See [controls and design](FPSGame/docs/GAME_DESIGN.md) and the [game backlog](FPSGame/docs/BACKLOG.md). In PrehistoricEditor, open a game world from `FPSGame/res/world`, select **Play movement / practice** and press Escape to return to editing.
 
-The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, misses, reload timing, impact limits, moving marks, map switching, resize and JSON round trips. FPSEditorSmoke checks shooting feedback, preview camera and transform restoration. To exercise the other backend, switch the active API in the game settings.
+The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, misses, reload timing, impact limits, moving marks, map switching, resize and JSON round trips. FPSEditorSmoke checks shooting feedback, preview camera and transform restoration. WorldPersistenceSmoke checks rejected loads, resource counts, naming, sky restrictions and save failures using temporary copies of Foundry. To exercise the other backend, switch the active API in the game settings.
 
 ```powershell
-cmake --build --preset debug --parallel 4 --target FPSGameSmoke FPSEditorSmoke
+cmake --build --preset debug --parallel 4 --target FPSGameSmoke FPSEditorSmoke WorldPersistenceSmoke
 Push-Location FPSGame
 ..\build\debug\bin\FPSGameSmoke.exe
 ..\build\debug\bin\FPSEditorSmoke.exe
+..\build\debug\bin\WorldPersistenceSmoke.exe
 Pop-Location
 ```
 
@@ -525,21 +526,24 @@ instance is constructed; this is not a live simulation-resolution control.
 
 The world suite also checks specialised types, independent mutable state, GUI reference remapping, failed-copy
 atomicity, transformed patches, simultaneous terrain/water instances, repeated copies and both deletion orders.
-Native Vulkan verification covers these contracts and all 19 checked-in worlds. Native OpenGL runtime verification
-requires a host supporting the current desktop OpenGL path; macOS support remains next.
+The suite covers worlds from all three applications, including the FPS maps. It compares authored names, parents,
+components and portable asset references across JSON round trips. Native OpenGL runtime verification requires
+a host supporting the current desktop OpenGL path.
 
-Run the all-world scene contracts, round-trips and rendered-frame checks with:
+Run the scene contracts, round trips and rendered-frame checks from the repository root.
 
 ```sh
-python3 tests/temporal_render_smoke.py --api Vulkan --app PrehistoricEditor --world-suite --width 960 --height 540
+python3 tests/temporal_render_smoke.py --api Vulkan --app Prehistoric --world-suite
 python3 tests/vulkan_ibl_smoke.py
 ```
 
-Validation on Apple M1/MoltenVK: the full Debug build passed; all 19 checked-in JSON and legacy `.wrld` worlds
-loaded, round-tripped and rendered. Scene contracts covered source exclusivity, replacement, failed HDR selection,
+On Apple M1 with MoltenVK, the sample app loaded, round-tripped and rendered all 20 JSON and three legacy
+`.wrld` worlds. The editor variant (`--app PrehistoricEditor --world-suite --width 960 --height 540`) currently
+stops during the procedural rendering check in [VKTemporalPass.cpp](PrehistoricEngine/src/engine/platform/vulkan/rendering/VKTemporalPass.cpp)
+when a model transform is missing from temporal history. Scene contracts covered source exclusivity, replacement, failed HDR selection,
 rotation-only invalidation, legacy migration, New World, duplicated hierarchies and independent mesh overrides.
 The native editor lifecycle passed resize, minimize/restore, rebake, temporal reset and live MSAA changes.
-Rendered captures verified both fresh and migrated panel layouts. The Vulkan runs reported no validation errors.
+Rendered captures verified both fresh and migrated panel layouts. The sample world suite reported no Vulkan validation errors.
 
 The IBL readback test includes rotated directional lighting. OpenGL runtime checks require a host supporting the
 engine's requested OpenGL 4.5; macOS exposes only 4.1.

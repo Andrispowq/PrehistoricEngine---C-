@@ -160,7 +160,7 @@ def main():
         world.write_text(json.dumps(data))
     if args.world_suite:
         manifest = output / 'worlds.txt'
-        worlds = sorted(p.resolve() for app in ('Prehistoric', 'PrehistoricEditor')
+        worlds = sorted(p.resolve() for app in ('Prehistoric', 'PrehistoricEditor', 'FPSGame')
                         for p in (ROOT / app / 'res/world').rglob('*') if p.suffix in ('.json', '.wrld'))
         manifest.write_text(''.join(str(p) + '\n' for p in worlds))
         env['PREHISTORIC_WORLD_MANIFEST'] = str(manifest)

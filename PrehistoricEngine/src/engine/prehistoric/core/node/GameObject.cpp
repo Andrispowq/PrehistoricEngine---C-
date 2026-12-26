@@ -62,11 +62,28 @@ namespace Prehistoric {
         Node::PreRender(renderer);
     }
 
-    GameObject *GameObject::AddComponent(const std::string &name, Component *component) {
+    GameObject* GameObject::AddComponent(const std::string& name, Component* component)
+    {
+        std::unique_ptr<Component> owner(component);
+        if (!component) throw std::invalid_argument("Cannot attach a null component");
+        if (Scene::IsSky(this) && !component->IsGenerated())
+        {
+            throw std::runtime_error("Sky objects cannot own authored components");
+        }
+        if (!components.try_emplace(name, std::move(owner)).second)
+        {
+            throw std::runtime_error("Duplicate component: " + name);
+        }
         component->setParent(this);
-        components.emplace(name, component);
-
-        component->OnInit();
+        try
+        {
+            component->OnInit();
+        }
+        catch (...)
+        {
+            components.erase(name);
+            throw;
+        }
         return this;
     }
 

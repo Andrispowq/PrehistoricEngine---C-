@@ -253,6 +253,7 @@ namespace Prehistoric {
         std::unordered_map<std::string, Resource> getIDMap() const { return ID_map; }
 
     private:
+        friend class AssetLoadScope;
         void RemoveResourceID(ResourceType type, size_t handle);
 
         Window *window;

@@ -1,11 +1,14 @@
 #pragma once
 // Native scene contracts and first-render checks, selected by --world-suite.
 #include "tests/temporal_render_driver.h"
+#include "prehistoric/core/resources/EngineResources.h"
 #include "prehistoric/core/modules/atmosphere/AtmosphereCapture.h"
 #include "prehistoric/core/node/component/VolumetricSphereComponent.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <json.hpp>
+#include <set>
 #include "tests/procedural_scene_contracts.h"
 
 class WorldSceneDriver : public Prehistoric::Layer {
@@ -81,18 +84,131 @@ public:
         WorldSerialiser(renderer->getWindow(), core->getAssetManager()).SerialiseWorldJSON(
             roundtrip.string(), next.get());
         std::fprintf(stderr, "WORLD RELOAD: %s\n", file.string().c_str());
+        const auto started = std::chrono::steady_clock::now();
         auto loaded = std::make_unique<Scene>(roundtrip.string(), renderer->getWindow(), renderer->getCamera(),
                                               core->getAssetManager());
         loaded->ValidateSky();
         if (bool(dynamic_cast<EnvironmentMap *>(next->GetSky())) != bool(
                 dynamic_cast<EnvironmentMap *>(loaded->GetSky())))
             throw std::runtime_error("Round-trip changed sky type");
+        if (file.extension() == ".json")
+        {
+            auto before = Snapshot(roundtrip);
+            CheckSource(file, before);
+            const auto resaved = previous / "world-resaved.json";
+            WorldSerialiser(renderer->getWindow(), core->getAssetManager()).SerialiseWorldJSON(
+                resaved.string(), loaded.get());
+            auto after = Snapshot(resaved);
+            const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
+            // OrbitingSun advances on wall time even while its scene is detached.
+            for (const auto& [name, child] : before.at("root").at("children").items())
+            {
+                if (child.value("kind", "") != "orbiting_sun") continue;
+                auto& phase = after.at("root").at("children").at(name).at("phase");
+                const double delta = phase.get<double>() - child.at("phase").get<double>();
+                if (delta < -1e-6 || delta > elapsed.count() + 1e-6) throw std::runtime_error("Sun phase jumped");
+                phase = child.at("phase");
+            }
+            for (const auto& [section, records] : before.items())
+            {
+                if (records != after.at(section)) throw std::runtime_error("Round-trip changed " + section);
+            }
+        }
         std::filesystem::current_path(previous);
         core->SetScene(next.get());
         current = std::move(next);
     }
 
 private:
+    static void CheckSource(const std::filesystem::path& file, const nlohmann::json& saved)
+    {
+        const auto source = nlohmann::json::parse(std::ifstream(file));
+        auto componentTypes = [](const nlohmann::json& object)
+        {
+            std::multiset<std::string> types;
+            for (const auto& component : object.at("components"))
+            {
+                types.insert(component.at("type").get<std::string>());
+            }
+            return types;
+        };
+        auto modelPaths = [](const nlohmann::json& world)
+        {
+            std::map<std::string, std::string> paths;
+            for (const auto& model : world.at("models"))
+            {
+                paths[model.at("name").get<std::string>()] = Prehistoric::JoinAssetReference(
+                    world.at("directories").at("models"), model.at("directory"));
+            }
+            return paths;
+        };
+        const auto sourceModels = modelPaths(source);
+        const auto savedModels = modelPaths(saved);
+        for (const auto& child : source.at("root").at("children"))
+        {
+            const auto name = child.at("name").get<std::string>();
+            const auto& copy = saved.at("root").at("children").at(name);
+            auto mesh = [](const nlohmann::json& object, const auto& paths)
+            {
+                for (const auto& component : object.at("components"))
+                {
+                    if (component.at("type") == "Renderer") return paths.at(component.at("model").get<std::string>());
+                }
+                return std::string{};
+            };
+            if (mesh(child, sourceModels) != mesh(copy, savedModels)) throw std::runtime_error("Changed mesh: " + name);
+            if (child.value("parent", "") != copy.value("parent", "") || componentTypes(child) != componentTypes(copy))
+            {
+                throw std::runtime_error("Lost parent or components: " + name);
+            }
+        }
+        for (const auto* key : {"models", "textures"})
+        {
+            for (const auto& asset : saved.at(key))
+            {
+                const auto path = asset.at("directory").get<std::string>();
+                if (std::filesystem::path(path).is_absolute()) throw std::runtime_error("Nonportable asset: " + path);
+            }
+        }
+    }
+
+    static nlohmann::json Snapshot(const std::filesystem::path& file)
+    {
+        auto world = nlohmann::json::parse(std::ifstream(file));
+        auto& children = world.at("root").at("children");
+        for (auto& child : children)
+        {
+            for (auto& component : child.at("components"))
+            {
+                if (component.contains("submesh_overrides"))
+                {
+                    auto& overrides = component.at("submesh_overrides");
+                    std::sort(overrides.begin(), overrides.end());
+                }
+            }
+            auto& components = child.at("components");
+            std::sort(components.begin(), components.end());
+        }
+        for (auto& material : world.at("materials"))
+        {
+            auto& contents = material.at("contents");
+            std::sort(contents.begin(), contents.end());
+        }
+        auto named = nlohmann::json::object();
+        for (auto& child : children)
+        {
+            const auto name = child.at("name").get<std::string>();
+            named[name] = std::move(child);
+        }
+        children = std::move(named);
+        for (const auto* key : {"models", "textures", "materials", "world_objects"})
+        {
+            auto& records = world.at(key);
+            std::sort(records.begin(), records.end());
+        }
+        return world;
+    }
+
     static void Contracts(Prehistoric::Scene &scene, Prehistoric::Renderer &renderer) {
         using namespace Prehistoric;
         auto rejected = [](auto operation) {
