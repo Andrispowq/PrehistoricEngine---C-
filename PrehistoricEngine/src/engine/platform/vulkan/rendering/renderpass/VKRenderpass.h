@@ -2,7 +2,8 @@
 #define VK_RENDERPASS_H
 
 #include <vulkan/vulkan.h>
-#include "prehistoric/common/rendering/VoxelCascades.h"
+#include "platform/vulkan/util/VKDeviceHandle.h"
+#include "VKVoxelCascades.h"
 #include "platform/vulkan/texture/VKTexture.h"
 
 #include "platform/vulkan/framework/device/VKDevice.h"
@@ -56,23 +57,30 @@ namespace Prehistoric {
 
         VKVoxelView &Voxels(uint32_t resolution, bool lighting);
 
-        void EnsureVoxelCascades(VKRenderer &renderer);
+        void EnsureVoxelCascades(VKRenderer &renderer) {
+            cascades.Ensure(renderer);
+        }
 
         void PrepareVoxelCascades(VkCommandBuffer cmd, VKRenderer &renderer);
 
-        VkBuffer CascadeBuffer() const;
+        VkBuffer CascadeBuffer() const {
+            return cascades.Buffer();
+        }
 
-        VoxelSchedule schedule;
-        std::array<std::unique_ptr<VKVoxelView>, MaxVoxelCascades - 1> farVoxels;
-        std::unique_ptr<VKBuffer> cascadeBuffer;
-        VoxelCascadeSnapshot cascadeSnapshot{};
+        VkBuffer FarVoxelBuffer(unsigned cascade) const {
+            return cascades.FarBuffer(cascade);
+        }
+
+        VkRenderPass OutputPass() const {
+            return editorOutput ? editorPass : presentPass;
+        }
 
         VkRenderPass getPresentPass() const { return presentPass; }
 
         void RenderHDR(VKCommandBuffer *commandBuffer, VKRenderer &renderer, bool bloomEnabled, bool underwater);
 
-        VkPipeline CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath, VkPipelineLayout layout,
-                                            VkRenderPass postPass = VK_NULL_HANDLE, bool instanced = false);
+        VKPipelineHandle CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath,
+                                                  VkPipelineLayout layout, VkRenderPass postPass = VK_NULL_HANDLE);
 
         VkRenderPass getReceiverPass() const { return receiverPass; }
 
@@ -80,7 +88,16 @@ namespace Prehistoric {
 
     private:
         friend class VKTemporalPass;
-        std::unique_ptr<VKTemporalPass> temporalPass;
+        // Declare pass dependencies before their users. Destruction runs in reverse,
+        // including when scene or post-processing creation throws.
+        VKRenderPassHandle renderpass, sceneWithReadableDepth, sceneWithReceiverDepth, receiverPass;
+        VKRenderPassHandle bloomPass, presentPass, editorPass, reflectionDepthPass;
+        VKSamplerHandle sampler, depthSampler;
+        VKSetLayoutHandle hdrSetLayout, volumeSetLayout;
+        VKDescriptorPoolHandle hdrPool, volumePool;
+        VKPipelineLayoutHandle hdrLayout, volumeLayout, reflectionDepthLayout, traceLayout;
+        VKPipelineHandle hdrPipeline, dofPipeline, bloomPipeline, volumePipeline, reflectionDepthPipeline;
+        VKPipelineHandle tracePipeline, filteredTracePipeline;
         std::vector<VkDescriptorSet> temporalInputs;
         VkImageView bloomResult{};
 
@@ -101,11 +118,6 @@ namespace Prehistoric {
 
         void UpdateVolumeInputs(VKRenderer &renderer);
 
-        VkDescriptorSetLayout volumeSetLayout{};
-        VkPipelineLayout volumeLayout{};
-        VkPipeline volumePipeline{};
-        VkDescriptorPool volumePool{};
-        VkSampler depthSampler{};
         VkFramebuffer volumeFramebuffer{};
         VkDescriptorSet volumeOutput{};
         std::vector<VkDescriptorSet> volumeSets;
@@ -119,7 +131,7 @@ namespace Prehistoric {
 
         void CreatePostProcessing();
 
-        VkRenderPass CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground = false);
+        VKRenderPassHandle CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground = false);
 
         VkDescriptorSet CreateInputs(VkImageView source, VkImageView second);
 
@@ -129,38 +141,20 @@ namespace Prehistoric {
 
         std::unique_ptr<VKTexture> editorOutput;
         VkFramebuffer editorFramebuffer{};
-        VkRenderPass editorPass{};
-        VkRenderPass receiverPass{};
         VkImageView receiverRadiance{}, reflectionDepth{};
-        VkRenderPass reflectionDepthPass{};
         VkFramebuffer reflectionDepthFrame{};
-        VkPipelineLayout reflectionDepthLayout{};
-        VkPipeline reflectionDepthPipeline{};
-        VkRenderPass renderpass{};
-        VkRenderPass sceneWithReadableDepth{};
-        VkRenderPass sceneWithReceiverDepth{};
-        VkRenderPass bloomPass{};
-        VkRenderPass presentPass{};
-        VkDescriptorSetLayout hdrSetLayout{};
-        VkDescriptorPool hdrPool{};
         VkImageView flareAtlas;
-        VkSampler sampler{};
-        VkPipelineLayout hdrLayout{};
-        VkPipeline hdrPipeline{}, dofPipeline{};
-        VkPipeline bloomPipeline{};
         VkDescriptorSet hdrInputs[2]{};
         VKFramebuffer *litReceiverFramebuffer{};
         VKFramebuffer *receiverFramebuffer{};
         VkImageView receiverImages[2]{}, indirectImages[2]{};
         VkFramebuffer indirectFrames[2]{};
         VkDescriptorSet receiverInputs{};
-        VkPipelineLayout traceLayout{};
-        VkPipeline tracePipeline{}, filteredTracePipeline{};
         bool filteredTrace = false;
-        std::unordered_map<const Water *, WaterTargets> waterTargets;
         // Sequential water captures share attachments whose contents are discarded.
         std::unique_ptr<VKImage> captureDepth;
         std::unique_ptr<VKImage> foregroundDepth;
+        VKVoxelCascades cascades;
         std::unique_ptr<VKPresentation> presentation;
         VKImage *captureEmission{};
         VKImage *captureMsaaColour{};
@@ -170,6 +164,8 @@ namespace Prehistoric {
         VKFramebuffer *sceneFramebuffer{};
         std::vector<std::unique_ptr<VKImage> > images;
         std::vector<std::unique_ptr<VKFramebuffer> > framebuffers;
+        std::unordered_map<const Water *, WaterTargets> waterTargets;
+        std::unique_ptr<VKTemporalPass> temporalPass;
         std::vector<VkFramebuffer> presentFramebuffers;
         std::vector<BloomDraw> bloomDraws;
 

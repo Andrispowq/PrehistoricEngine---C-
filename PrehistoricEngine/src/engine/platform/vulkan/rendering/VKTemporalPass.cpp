@@ -1,16 +1,12 @@
 #include "Includes.hpp"
 #include "VKTemporalPass.h"
+#include "renderpass/VKPassShaders.h"
 #include "VKRenderer.h"
 #include "renderpass/VKRenderpass.h"
 #include "pipeline/VKGraphicsPipeline.h"
 #include "prehistoric/core/node/component/renderer/RenderableComponent.h"
 
 namespace Prehistoric {
-    static void TemporalCheck(VkResult result) {
-        if (result != VK_SUCCESS)
-            throw std::runtime_error("Vulkan temporal resource failure: " + std::to_string(result));
-    }
-
     VKTemporalPass::VKTemporalPass(VKRenderpass &pass)
         : owner(pass), device(pass.device->getDevice()), extent(pass.swapchain->getSwapchainExtent()) {
         auto samples = owner.swapchain->getSceneSamples();
@@ -39,16 +35,16 @@ namespace Prehistoric {
         VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         setInfo.bindingCount = 7;
         setInfo.pBindings = bindings;
-        TemporalCheck(vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &setLayout));
+        setLayout.Create(device, vkCreateDescriptorSetLayout, setInfo);
         VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4};
         VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         layoutInfo.setLayoutCount = 1;
-        layoutInfo.pSetLayouts = &setLayout;
+        layoutInfo.pSetLayouts = &setLayout.Get();
         layoutInfo.pushConstantRangeCount = 1;
         layoutInfo.pPushConstantRanges = &range;
-        TemporalCheck(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout));
+        layout.Create(device, vkCreatePipelineLayout, layoutInfo);
         range = {VK_SHADER_STAGE_VERTEX_BIT, 0, 128};
-        TemporalCheck(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &geometryLayout));
+        geometryLayout.Create(device, vkCreatePipelineLayout, layoutInfo);
         CreateVelocityPipeline();
         motionPass = owner.CreateOutputPass(VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         for (unsigned i = 0; i < 8; ++i) {
@@ -97,7 +93,7 @@ namespace Prehistoric {
             VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
             queryInfo.queryCount = unsigned(slots.size()) * 8;
-            TemporalCheck(vkCreateQueryPool(device, &queryInfo, nullptr, &timers));
+            timers.Create(device, vkCreateQueryPool, queryInfo);
         }
         unsigned count = unsigned(slots.size()) * 5;
         VkDescriptorPoolSize sizes[] = {
@@ -108,7 +104,7 @@ namespace Prehistoric {
         poolInfo.maxSets = count;
         poolInfo.poolSizeCount = 2;
         poolInfo.pPoolSizes = sizes;
-        TemporalCheck(vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool));
+        pool.Create(device, vkCreateDescriptorPool, poolInfo);
         for (auto &slot: slots) {
             slot.uniforms = std::make_unique<VKBuffer>(
                 owner.device, sizeof(Renderer::TemporalParameters), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -118,24 +114,8 @@ namespace Prehistoric {
             alloc.descriptorPool = pool;
             alloc.descriptorSetCount = 5;
             alloc.pSetLayouts = layouts;
-            TemporalCheck(vkAllocateDescriptorSets(device, &alloc, slot.sets));
+            CheckVulkan(vkAllocateDescriptorSets(device, &alloc, slot.sets), "vkAllocateDescriptorSets");
         }
-    }
-
-    VKTemporalPass::~VKTemporalPass() {
-        vkDestroyQueryPool(device, timers, nullptr);
-        for (auto pipeline: velocities)
-            vkDestroyPipeline(device, pipeline, nullptr);
-        vkDestroyPipeline(device, resolve, nullptr);
-        vkDestroyPipeline(device, filter, nullptr);
-        vkDestroyPipelineLayout(device, layout, nullptr);
-        vkDestroyPipelineLayout(device, geometryLayout, nullptr);
-        vkDestroyDescriptorPool(device, pool, nullptr);
-        vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
-        for (auto &frame: frames)
-            frame.reset();
-        vkDestroyRenderPass(device, velocityPass, nullptr);
-        vkDestroyRenderPass(device, motionPass, nullptr);
     }
 
     void VKTemporalPass::CreateVelocityPipeline() {
@@ -179,26 +159,8 @@ namespace Prehistoric {
         pass.pSubpasses = &subpass;
         pass.dependencyCount = 2;
         pass.pDependencies = dependencies;
-        TemporalCheck(vkCreateRenderPass(device, &pass, nullptr, &velocityPass));
-        VkShaderModule modules[2]{};
-        VkPipelineShaderStageCreateInfo stages[2]{};
-        const char *paths[] = {"vulkan/temporal/velocity.vert.spv", "vulkan/temporal/velocity.frag.spv"};
-        for (unsigned i = 0; i < 2; ++i) {
-            auto code = ResourceLoader::LoadShaderVK(paths[i]);
-            VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            module.codeSize = code.size();
-            module.pCode = reinterpret_cast<const uint32_t *>(code.data());
-            TemporalCheck(vkCreateShaderModule(device, &module, nullptr, &modules[i]));
-            stages[i] = {
-                VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                nullptr,
-                0,
-                i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT,
-                modules[i],
-                "main",
-                nullptr
-            };
-        }
+        velocityPass.Create(device, vkCreateRenderPass, pass);
+        VKPassShaders shaders(device, "vulkan/temporal/velocity.vert.spv", "vulkan/temporal/velocity.frag.spv");
         VkVertexInputBindingDescription binding{0, uint32_t(Vertex::getSize()), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription position{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
         VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -226,8 +188,6 @@ namespace Prehistoric {
         blend.attachmentCount = 1;
         blend.pAttachments = &colourWrite;
         VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        create.stageCount = 2;
-        create.pStages = stages;
         create.pVertexInputState = &input;
         create.pInputAssemblyState = &assembly;
         create.pViewportState = &viewport;
@@ -241,10 +201,8 @@ namespace Prehistoric {
         for (unsigned i = 0; i < 3; ++i) {
             raster.cullMode = i == 2 ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
             raster.frontFace = i == 1 ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
-            TemporalCheck(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &create, nullptr, &velocities[i]));
+            velocities[i] = shaders.CreatePipeline(create);
         }
-        for (auto module: modules)
-            vkDestroyShaderModule(device, module, nullptr);
     }
 
     VkImageView VKTemporalPass::Render(VKRenderer &renderer) {

@@ -11,17 +11,24 @@ endfunction()
 
 include(scripts/fps-smoke.cmake)
 
-# Compile the actual application factory with an independent test entry point.
 # CMake supplies the executable location for single- and multi-config generators.
+function(configure_render_test target app)
+    configure_native_test(${target} ${app})
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/render-tests/$<CONFIG>/${target}.txt"
+            CONTENT "$<TARGET_FILE:${target}>")
+endfunction()
+
+add_executable(VulkanPassLifetime EXCLUDE_FROM_ALL tests/vulkan_pass_lifetime.cpp)
+configure_render_test(VulkanPassLifetime Prehistoric)
+
+# Compile the actual application factory with an independent test entry point.
 foreach (app IN ITEMS Prehistoric PrehistoricEditor)
     set(target "${app}RenderSmoke")
     get_target_property(app_sources ${app} SOURCES)
     add_executable(${target} EXCLUDE_FROM_ALL tests/render_smoke.cpp ${app_sources})
-    configure_native_test(${target} ${app})
+    configure_render_test(${target} ${app})
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(${target} PRIVATE PR_CUSTOM_ENTRY_POINT)
-    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/render-tests/$<CONFIG>/${target}.txt"
-            CONTENT "$<TARGET_FILE:${target}>")
 endforeach ()
 target_compile_definitions(PrehistoricEditorRenderSmoke PRIVATE PREHISTORIC_EDITOR_CONTROLS)
 
@@ -36,6 +43,7 @@ if (PREHISTORIC_DESKTOP_TESTS)
         set_tests_properties(${name} PROPERTIES LABELS desktop RUN_SERIAL TRUE TIMEOUT 1200)
     endfunction()
     add_desktop_test(RenderSmokeContract render_smoke_contract.py)
+    add_desktop_test(VulkanPassLifetime temporal_render_smoke.py --vulkan-lifetime)
     add_desktop_test(PrehistoricEditorWorlds temporal_render_smoke.py
             --app PrehistoricEditor --world-suite --width 960 --height 540)
     foreach (app IN ITEMS Prehistoric PrehistoricEditor)

@@ -1,6 +1,7 @@
 #include "Includes.hpp"
 #include "VKRenderpass.h"
-#include "platform/vulkan/rendering/VKVoxelTextures.h"
+#include "VKPassShaders.h"
+#include "VKPresentation.h"
 #include "../VKTemporalPass.h"
 #include "../VKVoxelView.h"
 #include "platform/vulkan/rendering/VKRenderer.h"
@@ -12,131 +13,20 @@
 #include "prehistoric/common/rendering/shaders/Shader.h"
 #include "platform/vulkan/rendering/shaders/VKColourSpace.h"
 
-#include "platform/vulkan/framework/swapchain/VKSwapchain.h"
+#include "platform/vulkan/framework/swapchain/VkSwapChain.h"
 
 namespace Prehistoric {
-    static void Check(VkResult result) {
-        if (result != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Vulkan fullscreen pass creation failed (%d)!\n", result);
-        }
-    }
-
-    class VKPresentation
-    {
-    public:
-        VkDevice device{};
-        VkPipelineLayout layout{};
-        VkPipeline world{}, model{};
-        std::vector<std::unique_ptr<VKBuffer>> streams;
-
-        ~VKPresentation()
-        {
-            vkDestroyPipeline(device, world, nullptr);
-            vkDestroyPipeline(device, model, nullptr);
-            vkDestroyPipelineLayout(device, layout, nullptr);
-        }
-    };
-
-    VkPipeline VKRenderpass::CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath,
-                                                      VkPipelineLayout layout, VkRenderPass postPass, bool instanced) {
-        VkShaderModule modules[2]{};
-        VkPipelineShaderStageCreateInfo shaderStages[2]{};
-        const char *paths[] = {vertexPath, fragmentPath};
-
-        for (size_t i = 0; i < 2; ++i) {
-            auto code = ResourceLoader::LoadShaderVK(paths[i]);
-            VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            moduleInfo.codeSize = code.size();
-            moduleInfo.pCode = reinterpret_cast<const uint32_t *>(code.data());
-            Check(vkCreateShaderModule(device->getDevice(), &moduleInfo, nullptr, &modules[i]));
-
-            shaderStages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-            shaderStages[i].stage = i == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
-            shaderStages[i].module = modules[i];
-            shaderStages[i].pName = "main";
-        }
-
-        VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-        VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-        viewport.viewportCount = viewport.scissorCount = 1;
-
-        VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        dynamic.dynamicStateCount = 2;
-        dynamic.pDynamicStates = dynamicStates;
-
-        VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-        raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE;
-        raster.lineWidth = 1.0f;
-
-        VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        multisample.rasterizationSamples = !postPass ? swapchain->getSceneSamples() : VK_SAMPLE_COUNT_1_BIT;
-
-        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        depth.depthTestEnable = !postPass;
-        depth.depthWriteEnable = VK_FALSE;
-        depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-
-        VkPipelineColorBlendAttachmentState attachment{};
-        attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                                    VK_COLOR_COMPONENT_A_BIT;
-
-        VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        VkPipelineColorBlendAttachmentState attachments[] = {attachment, attachment};
-        blend.attachmentCount = postPass ? 1 : 2;
-        blend.pAttachments = attachments;
-
-        VkVertexInputBindingDescription binding{0, sizeof(PresentationInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
-        VkVertexInputAttributeDescription attributes[6]{};
-        if (instanced)
-        {
-            for (unsigned i = 0; i < 6; ++i) attributes[i] = {i, 0, VK_FORMAT_R32G32B32A32_SFLOAT, i * 16};
-            vertex.vertexBindingDescriptionCount = 1;
-            vertex.pVertexBindingDescriptions = &binding;
-            vertex.vertexAttributeDescriptionCount = 6;
-            vertex.pVertexAttributeDescriptions = attributes;
-            depth.depthTestEnable = VK_TRUE;
-            depth.depthWriteEnable = postPass != VK_NULL_HANDLE;
-            if (!postPass)
-            {
-                for (auto& target : attachments)
-                {
-                    target.blendEnable = VK_TRUE;
-                    target.srcColorBlendFactor = target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-                    target.dstColorBlendFactor = target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-                }
-            }
-        }
-        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        info.stageCount = 2;
-        info.pStages = shaderStages;
-        info.pVertexInputState = &vertex;
-        info.pInputAssemblyState = &assembly;
-        info.pViewportState = &viewport;
-        info.pDynamicState = &dynamic;
-        info.pRasterizationState = &raster;
-        info.pMultisampleState = &multisample;
-        info.pDepthStencilState = &depth;
-        info.pColorBlendState = &blend;
-        info.layout = layout;
-        info.renderPass = postPass ? postPass : renderpass;
-        VkPipeline pipeline{};
-        const VkResult result = vkCreateGraphicsPipelines(device->getDevice(), VK_NULL_HANDLE, 1, &info, nullptr,
-                                                          &pipeline);
-
-        for (auto module: modules) {
-            vkDestroyShaderModule(device->getDevice(), module, nullptr);
-        }
-        Check(result);
-        return pipeline;
+    VKPipelineHandle VKRenderpass::CreateFullscreenPipeline(const char *vertexPath, const char *fragmentPath,
+                                                            VkPipelineLayout layout, VkRenderPass postPass) {
+        VKPassShaders shaders(device->getDevice(), vertexPath, fragmentPath);
+        const auto output = postPass
+                                ? VKPassShaders::Output{postPass}
+                                : VKPassShaders::Output::Scene(renderpass, swapchain->getSceneSamples());
+        return shaders.CreateOutputPipeline(layout, output);
     }
 
     VKRenderpass::VKRenderpass(VKDevice *device, VKSwapchain *swapchain, VkImageView flareAtlas)
-        : flareAtlas(flareAtlas), device(device), swapchain(swapchain) {
+        : flareAtlas(flareAtlas), cascades(device, *this), device(device), swapchain(swapchain) {
         CreateScenePass();
         CreatePostProcessing();
     }
@@ -174,8 +64,8 @@ namespace Prehistoric {
         return attachment;
     }
 
-    static VkRenderPass CreatePass(VkDevice device, const VkSubpassDescription &subpass,
-                                   uint32_t count, const VkAttachmentDescription *attachments) {
+    static VKRenderPassHandle CreatePass(VkDevice device, const VkSubpassDescription &subpass,
+                                         uint32_t count, const VkAttachmentDescription *attachments) {
         // Targets are reused across frames. Order earlier sampling and attachment writes
         // before reuse, and make each colour result visible to subsequent fullscreen draws.
         const VkPipelineStageFlags writes = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
@@ -205,8 +95,8 @@ namespace Prehistoric {
         info.pSubpasses = &subpass;
         info.dependencyCount = 2;
         info.pDependencies = dependencies;
-        VkRenderPass pass{};
-        Check(vkCreateRenderPass(device, &info, nullptr, &pass));
+        VKRenderPassHandle pass;
+        pass.Create(device, vkCreateRenderPass, info);
         return pass;
     }
 
@@ -319,7 +209,7 @@ namespace Prehistoric {
         }
     }
 
-    VkRenderPass VKRenderpass::CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground) {
+    VKRenderPassHandle VKRenderpass::CreateOutputPass(VkFormat format, VkImageLayout finalLayout, bool foreground) {
         auto output = Attachment(format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                  VK_ATTACHMENT_STORE_OP_STORE, finalLayout);
         VkAttachmentReference colour{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -345,9 +235,9 @@ namespace Prehistoric {
         VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         alloc.descriptorPool = hdrPool;
         alloc.descriptorSetCount = 1;
-        alloc.pSetLayouts = &hdrSetLayout;
+        alloc.pSetLayouts = &hdrSetLayout.Get();
         VkDescriptorSet set{};
-        Check(vkAllocateDescriptorSets(handle, &alloc, &set));
+        CheckVulkan(vkAllocateDescriptorSets(handle, &alloc, &set), "vkAllocateDescriptorSets");
         VkDescriptorImageInfo inputs[] = {
             {sampler, source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
             {sampler, second, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -385,10 +275,10 @@ namespace Prehistoric {
         VkSamplerCreateInfo sampling{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sampling.magFilter = sampling.minFilter = VK_FILTER_LINEAR;
         sampling.addressModeU = sampling.addressModeV = sampling.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        Check(vkCreateSampler(handle, &sampling, nullptr, &sampler));
+        sampler.Create(handle, vkCreateSampler, sampling);
         VkSamplerCreateInfo nearest{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         nearest.addressModeU = nearest.addressModeV = nearest.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        Check(vkCreateSampler(handle, &nearest, nullptr, &depthSampler));
+        depthSampler.Create(handle, vkCreateSampler, nearest);
         VkDescriptorSetLayoutBinding bindings[] =
         {
             {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -400,19 +290,19 @@ namespace Prehistoric {
         VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         setInfo.bindingCount = std::size(bindings);
         setInfo.pBindings = bindings;
-        Check(vkCreateDescriptorSetLayout(handle, &setInfo, nullptr, &hdrSetLayout));
+        hdrSetLayout.Create(handle, vkCreateDescriptorSetLayout, setInfo);
         VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, maxSets * uint32_t(std::size(bindings))};
         VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pool.maxSets = maxSets;
         pool.poolSizeCount = 1;
         pool.pPoolSizes = &size;
-        Check(vkCreateDescriptorPool(handle, &pool, nullptr, &hdrPool));
+        hdrPool.Create(handle, vkCreateDescriptorPool, pool);
         VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(BloomDraw::settings)};
         VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         layout.setLayoutCount = layout.pushConstantRangeCount = 1;
-        layout.pSetLayouts = &hdrSetLayout;
+        layout.pSetLayouts = &hdrSetLayout.Get();
         layout.pPushConstantRanges = &range;
-        Check(vkCreatePipelineLayout(handle, &layout, nullptr, &hdrLayout));
+        hdrLayout.Create(handle, vkCreatePipelineLayout, layout);
         const char *vertex = "vulkan/postProcessing/hdr_VS.spv";
         bloomPipeline = CreateFullscreenPipeline(vertex, "vulkan/postProcessing/bloom_FS.spv", hdrLayout, bloomPass);
         if (Application::Get().isEditor()) {
@@ -423,7 +313,7 @@ namespace Prehistoric {
             editorFramebuffer = CreateFramebuffer(editorPass, extent, foreground ? 2 : 1, views)->getFramebuffer();
         }
         hdrPipeline = CreateFullscreenPipeline(vertex, "vulkan/postProcessing/hdr_FS.spv", hdrLayout,
-                                               editorOutput ? editorPass : presentPass);
+                                               OutputPass());
 
         struct Level {
             VkExtent2D extent;
@@ -483,7 +373,6 @@ namespace Prehistoric {
         volumeFramebuffer = CreateFramebuffer(bloomPass, extent, 1, &view)->getFramebuffer();
         volumeOutput = CreateInputs(view, view);
 
-
         const VkDescriptorSetLayoutBinding bindings[] = {
             {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
             {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
@@ -495,7 +384,7 @@ namespace Prehistoric {
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         set.bindingCount = std::size(bindings);
         set.pBindings = bindings;
-        Check(vkCreateDescriptorSetLayout(handle, &set, nullptr, &volumeSetLayout));
+        volumeSetLayout.Create(handle, vkCreateDescriptorSetLayout, set);
         const auto count = static_cast<uint32_t>(swapchain->getSwapchainImages().size());
         const VkDescriptorPoolSize sizes[] = {
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * count},
@@ -506,14 +395,14 @@ namespace Prehistoric {
         pool.maxSets = count;
         pool.poolSizeCount = std::size(sizes);
         pool.pPoolSizes = sizes;
-        Check(vkCreateDescriptorPool(handle, &pool, nullptr, &volumePool));
+        volumePool.Create(handle, vkCreateDescriptorPool, pool);
         std::vector<VkDescriptorSetLayout> layouts(count, volumeSetLayout);
         VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         alloc.descriptorPool = volumePool;
         alloc.descriptorSetCount = count;
         alloc.pSetLayouts = layouts.data();
         volumeSets.resize(count);
-        Check(vkAllocateDescriptorSets(handle, &alloc, volumeSets.data()));
+        CheckVulkan(vkAllocateDescriptorSets(handle, &alloc, volumeSets.data()), "vkAllocateDescriptorSets");
         const auto buffer = [&](size_t size) {
             return std::make_unique<VKBuffer>(
                 device, size, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -552,7 +441,7 @@ namespace Prehistoric {
         layout.pSetLayouts = inputs;
         layout.pushConstantRangeCount = 1;
         layout.pPushConstantRanges = &range;
-        Check(vkCreatePipelineLayout(handle, &layout, nullptr, &volumeLayout));
+        volumeLayout.Create(handle, vkCreatePipelineLayout, layout);
         const char *fragment = swapchain->getSceneSamples() == VK_SAMPLE_COUNT_1_BIT
                                    ? "vulkan/postProcessing/volumetric_FS.spv"
                                    : "vulkan/postProcessing/volumetric_ms_FS.spv";
@@ -614,38 +503,7 @@ namespace Prehistoric {
         vkUpdateDescriptorSets(device->getDevice(), std::size(writes), writes, 0, nullptr);
     }
 
-    VKRenderpass::~VKRenderpass() {
-        VkDevice handle = device->getDevice();
-        presentation.reset();
-        temporalPass.reset();
-        vkDestroyPipeline(handle, reflectionDepthPipeline, nullptr);
-        vkDestroyPipelineLayout(handle, reflectionDepthLayout, nullptr);
-        vkDestroyPipeline(handle, tracePipeline, nullptr);
-        vkDestroyPipeline(handle, filteredTracePipeline, nullptr);
-        vkDestroyPipelineLayout(handle, traceLayout, nullptr);
-        vkDestroyPipeline(handle, volumePipeline, nullptr);
-        vkDestroyPipelineLayout(handle, volumeLayout, nullptr);
-        vkDestroyDescriptorPool(handle, volumePool, nullptr);
-        vkDestroyDescriptorSetLayout(handle, volumeSetLayout, nullptr);
-        vkDestroySampler(handle, depthSampler, nullptr);
-        waterTargets.clear();
-        framebuffers.clear();
-        vkDestroyRenderPass(handle, reflectionDepthPass, nullptr);
-        vkDestroyRenderPass(handle, editorPass, nullptr);
-        vkDestroyPipeline(handle, dofPipeline, nullptr);
-        vkDestroyPipeline(handle, hdrPipeline, nullptr);
-        vkDestroyPipeline(handle, bloomPipeline, nullptr);
-        vkDestroyPipelineLayout(handle, hdrLayout, nullptr);
-        vkDestroyDescriptorPool(handle, hdrPool, nullptr);
-        vkDestroyDescriptorSetLayout(handle, hdrSetLayout, nullptr);
-        vkDestroySampler(handle, sampler, nullptr);
-        vkDestroyRenderPass(handle, presentPass, nullptr);
-        vkDestroyRenderPass(handle, bloomPass, nullptr);
-        vkDestroyRenderPass(handle, sceneWithReadableDepth, nullptr);
-        vkDestroyRenderPass(handle, sceneWithReceiverDepth, nullptr);
-        vkDestroyRenderPass(handle, receiverPass, nullptr);
-        vkDestroyRenderPass(handle, renderpass, nullptr);
-    }
+    VKRenderpass::~VKRenderpass() = default;
 
     void VKRenderpass::BeginRenderpass(VKCommandBuffer* commandBuffer, Vector4f clearColour,
                                        const VKFramebuffer* target, Depth depth) {
@@ -686,7 +544,7 @@ namespace Prehistoric {
             vkCmdSetScissor(command, 0, 1, &info.renderArea);
             vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             const VkDescriptorSet sets[] = {draw.inputs, volumes};
-            const auto layout = volumes ? volumeLayout : hdrLayout;
+            const VkPipelineLayout layout = volumes ? volumeLayout : hdrLayout;
             vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, volumes ? 2 : 1, sets, 0,
                                     nullptr);
             vkCmdPushConstants(command, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(draw.settings),
@@ -698,7 +556,7 @@ namespace Prehistoric {
             if (!temporalPass) temporalPass = std::make_unique<VKTemporalPass>(*this);
             temporalSource = temporalPass->Render(renderer);
         } else if (temporalPass) {
-            Check(vkDeviceWaitIdle(device->getDevice()));
+            CheckVulkan(vkDeviceWaitIdle(device->getDevice()), "vkDeviceWaitIdle");
             temporalPass.reset();
             renderer.temporalBytes = 0;
         }
@@ -752,9 +610,9 @@ namespace Prehistoric {
                                        ? "vulkan/postProcessing/hdr_dof_FS.spv"
                                        : "vulkan/postProcessing/hdr_dof_ms_FS.spv";
             dofPipeline = CreateFullscreenPipeline("vulkan/postProcessing/hdr_VS.spv", fragment, hdrLayout,
-                                                   editorOutput ? editorPass : presentPass);
+                                                   OutputPass());
         }
-        draw(editorOutput ? editorPass : presentPass, lens.active() ? dofPipeline : hdrPipeline,
+        draw(OutputPass(), lens.active() ? dofPipeline : hdrPipeline,
              {
                  editorOutput ? editorFramebuffer : framebuffer, extent,
                  inputs, {
@@ -806,9 +664,9 @@ namespace Prehistoric {
             VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64};
             VkPipelineLayoutCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
             create.setLayoutCount = create.pushConstantRangeCount = 1;
-            create.pSetLayouts = &hdrSetLayout;
+            create.pSetLayouts = &hdrSetLayout.Get();
             create.pPushConstantRanges = &push;
-            Check(vkCreatePipelineLayout(device->getDevice(), &create, nullptr, &reflectionDepthLayout));
+            reflectionDepthLayout.Create(device->getDevice(), vkCreatePipelineLayout, create);
             reflectionDepthPipeline = CreateFullscreenPipeline("vulkan/postProcessing/hdr_VS.spv",
                                                                "vulkan/postProcessing/reflection_depth.spv",
                                                                reflectionDepthLayout, reflectionDepthPass);
@@ -865,7 +723,7 @@ namespace Prehistoric {
             create.pSetLayouts = sets;
             create.pushConstantRangeCount = 1;
             create.pPushConstantRanges = &push;
-            Check(vkCreatePipelineLayout(device->getDevice(), &create, nullptr, &traceLayout));
+            traceLayout.Create(device->getDevice(), vkCreatePipelineLayout, create);
         }
         auto& pipeline = filteredTrace ? filteredTracePipeline : tracePipeline;
         if (!pipeline) {
@@ -904,156 +762,17 @@ namespace Prehistoric {
         voxelPass->Mark(cmd, VKVoxelView::Trace, true);
     }
 
-    VkBuffer VKRenderpass::CascadeBuffer() const {
-        return cascadeBuffer ? cascadeBuffer->getBuffer() : VK_NULL_HANDLE;
-    }
-
-    void VKRenderpass::EnsureVoxelCascades(VKRenderer &renderer) {
-        const auto center = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : renderer.voxelCenter;
-        const auto bytes = MakeVoxelCascades(cascadeSnapshot, renderer.voxelResolution, renderer.voxelCascadeCount,
-                                             {center.x, center.y, center.z}, renderer.voxelExtent,
-                                             renderer.voxelDirectional);
-        // Near bounds retain manual positioning and the existing scroll cache contract.
-        auto minimum = renderer.voxelCenter - Vector3f(renderer.voxelExtent / 2);
-        cascadeSnapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, renderer.voxelExtent};
-        if (!cascadeBuffer || cascadeBuffer->getSize() != bytes) {
-            vkDeviceWaitIdle(device->getDevice());
-            cascadeBuffer = std::make_unique<VKBuffer>(device, bytes,
-                                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        }
-        schedule.Begin(cascadeSnapshot, renderer.voxelIncremental && renderer.voxelGI && !renderer.voxelSunShadows,
-                       renderer.voxelGeneration, renderer.voxelGI ? renderer.voxelBounces : 0);
-        renderer.voxelScheduled = schedule.selected;
-        renderer.voxelPublishedBytes = 0;
-        renderer.voxelCascadeBytes = bytes;
-        Voxels(renderer.voxelResolution, true);
-        for (unsigned i = 1; i < MaxVoxelCascades; ++i) {
-            if (i < cascadeSnapshot.meta[0] && !farVoxels[i - 1])
-                farVoxels[i - 1] = std::make_unique<VKVoxelView>(device, *this,
-                                                                 editorOutput ? editorPass : presentPass, 64, true);
-            if (i >= cascadeSnapshot.meta[0] && farVoxels[i - 1]) {
-                vkDeviceWaitIdle(device->getDevice());
-                farVoxels[i - 1].reset();
-            }
-            if (farVoxels[i - 1]) {
-                farVoxels[i - 1]->reportTimings = false;
-                renderer.voxelCascadeBytes += VKVoxelView::GridBytes(64, true);
-            }
-        }
-        renderer.voxelCascadeBytes += VKVoxelView::GridBytes(renderer.voxelResolution, true);
-    }
-
     void VKRenderpass::PrepareVoxelCascades(VkCommandBuffer cmd, VKRenderer &renderer) {
-        voxelPass->StartTimings(cmd, renderer);
-        voxelPass->Mark(cmd, VKVoxelView::CascadeUpdate, false);
-        const auto center = renderer.voxelCenter;
-        const auto width = renderer.voxelExtent;
-        auto barrier = [&](VkAccessFlags source, VkAccessFlags destination) {
-            VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, source, destination};
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 0, 1, &memory, 0, nullptr, 0, nullptr);
-        };
-        unsigned changed = 0;
-        renderer.voxelCascadeUpdates = {};
-        for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
-            if (!schedule.Active(i)) continue;
-            const auto &bounds = cascadeSnapshot.bounds[i];
-            renderer.voxelCenter = Vector3f(bounds[0], bounds[1], bounds[2]) + Vector3f(bounds[3] / 2);
-            renderer.voxelExtent = bounds[3];
-            renderer.voxelUpdate = {};
-            auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-            if (schedule.reset || pass.cascadeSource != cascadeBuffer->getBuffer()) pass.InvalidateLighting();
-            pass.cascadeSource = cascadeBuffer->getBuffer();
-            pass.cascadeSourceBytes = cascadeBuffer->getSize();
-            pass.Prepare(cmd, renderer, true);
-            if (pass.lightingChanged) changed |= 1u << i;
-            renderer.voxelCascadeUpdates[i] = renderer.voxelUpdate;
-        }
-        const unsigned work = schedule.Work(changed);
-        auto publish = [&](bool geometry, bool light) {
-            // Previous-frame feedback must read the old world bounds until every dispatch has finished.
-            barrier(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            vkCmdUpdateBuffer(cmd, cascadeBuffer->getBuffer(), 0, sizeof(cascadeSnapshot), &cascadeSnapshot);
-            for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
-                if (!(work & (1u << i))) continue;
-                auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-                const auto &grid = cascadeSnapshot.grids[i];
-                const auto pyramid = VoxelPyramid(grid[0]);
-                const auto lightBytes = renderer.voxelDirectional ? VoxelFilterBytes(grid[0]) : 8 * pyramid;
-                barrier(VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-                VkBufferCopy regions[] = {
-                    {0, VkDeviceSize(grid[1]) * 4, pyramid * 4},
-                    {VoxelRadianceOffset(grid[0]), VkDeviceSize(grid[2]) * 4, lightBytes}
-                };
-                const bool occupancy = geometry && (changed & (1u << i));
-                renderer.voxelPublishedBytes += (occupancy ? regions[0].size : 0) + (light ? regions[1].size : 0);
-                if (occupancy || light)
-                    vkCmdCopyBuffer(cmd, pass.Buffer(), cascadeBuffer->getBuffer(), unsigned(occupancy) + unsigned(light),
-                                    regions + (occupancy ? 0 : 1));
-            }
-            barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        };
-        if (work) {
-            const bool feedback = schedule.warm && renderer.voxelBounces > 1;
-            if (!schedule.warm) publish(true, false);
-            for (unsigned i = 0; renderer.voxelGI && i < cascadeSnapshot.meta[0]; ++i) {
-                if (!(work & (1u << i))) continue;
-                auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-                const auto &b = cascadeSnapshot.bounds[i];
-                renderer.voxelCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
-                renderer.voxelExtent = b[3];
-                pass.InvalidateLighting();
-                pass.Prepare(cmd, renderer, true, true);
-            }
-            if (!feedback && renderer.voxelGI) publish(schedule.warm, true);
-            voxelPass->Mark(cmd, VKVoxelView::Bounces, false);
-            const int rounds = feedback ? 2 : renderer.voxelBounces;
-            for (int bounce = 1; renderer.voxelGI && bounce < rounds; ++bounce) {
-                for (unsigned i = 0; i < cascadeSnapshot.meta[0]; ++i) {
-                    if (!(work & (1u << i))) continue;
-                    auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
-                    pass.CascadeBounce(cmd, bounce, bounce + 1 == rounds);
-                }
-                publish(feedback, true);
-            }
-            voxelPass->Mark(cmd, VKVoxelView::Bounces, true);
-        }
-        renderer.voxelCenter = center;
-        renderer.voxelExtent = width;
-        renderer.voxelUpdate = renderer.voxelCascadeUpdates[0];
-        voxelPass->Mark(cmd, VKVoxelView::CascadeUpdate, true);
-        voxelPass->Mark(cmd, VKVoxelView::FilterUpload, false);
-        std::array<VkBuffer, MaxVoxelCascades> sources{voxelPass->Buffer()};
-        const unsigned count = cascadeSnapshot.meta[0];
-        for (unsigned index = 1; index < count; ++index) sources[index] = farVoxels[index - 1]->Buffer();
-        const bool filter = renderer.voxelGI && renderer.voxelHardwareFilter && renderer.voxelResolution <= 128;
-        filteredTrace = voxelPass->FilterCascades(cmd, filter, work, count, sources);
-        renderer.voxelFilterActive = filteredTrace;
-        voxelPass->Mark(cmd, VKVoxelView::FilterUpload, true);
-        if (voxelPass->textures) {
-            renderer.voxelCascadeBytes += VoxelFilterBytes(renderer.voxelResolution) + (count - 1) * VoxelFilterBytes(64);
-        }
-        barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        VkDescriptorBufferInfo grid{cascadeBuffer->getBuffer(), 0, cascadeBuffer->getSize()};
-        VkWriteDescriptorSet write{
-            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, voxelPass->GridSet(),
-            0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &grid
-        };
-        vkUpdateDescriptorSets(device->getDevice(), 1, &write, 0, nullptr);
+        filteredTrace = cascades.Record(cmd, renderer, *voxelPass);
     }
 
     VKVoxelView &VKRenderpass::Voxels(uint32_t resolution, bool lighting) {
         if (!voxelPass || voxelPass->resolution != resolution || voxelPass->lighting != lighting) {
-            if (voxelPass) vkDeviceWaitIdle(device->getDevice());
-            vkDestroyPipeline(device->getDevice(), tracePipeline, nullptr);
-            vkDestroyPipeline(device->getDevice(), filteredTracePipeline, nullptr);
-            vkDestroyPipelineLayout(device->getDevice(), traceLayout, nullptr);
-            tracePipeline = filteredTracePipeline = VK_NULL_HANDLE;
-            traceLayout = VK_NULL_HANDLE;
-            voxelPass = std::make_unique<VKVoxelView>(device, *this, editorOutput ? editorPass : presentPass,
+            if (voxelPass) CheckVulkan(vkDeviceWaitIdle(device->getDevice()), "vkDeviceWaitIdle");
+            tracePipeline.Reset();
+            filteredTracePipeline.Reset();
+            traceLayout.Reset();
+            voxelPass = std::make_unique<VKVoxelView>(device, *this, OutputPass(),
                                                       resolution, lighting);
         }
         return *voxelPass;
@@ -1061,57 +780,10 @@ namespace Prehistoric {
 
     void VKRenderpass::DrawPresentation(VkCommandBuffer command, VKRenderer& renderer, bool foreground)
     {
-        auto& frame = renderer.presentation;
-        auto& instances = foreground ? frame.foreground : frame.effects;
-        if (instances.empty() || (foreground && !foregroundDepth)) return;
-        if (!presentation)
-        {
-            presentation = std::make_unique<VKPresentation>();
-            presentation->device = device->getDevice();
-            presentation->streams.resize(2 * swapchain->getSwapchainImages().size());
-            VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, 64};
-            VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-            info.pushConstantRangeCount = 1;
-            info.pPushConstantRanges = &range;
-            Check(vkCreatePipelineLayout(device->getDevice(), &info, nullptr, &presentation->layout));
-        }
-        auto& pass = *presentation;
-        auto& pipeline = foreground ? pass.model : pass.world;
-        if (!pipeline)
-            pipeline = CreateFullscreenPipeline("vulkan/presentation/instance.vert.spv",
-                foreground ? "vulkan/presentation/model.frag.spv" : "vulkan/presentation/effect.frag.spv",
-                pass.layout, foreground ? (editorOutput ? editorPass : presentPass) : VK_NULL_HANDLE, true);
-
-        // Separate uploads for each acquired image and each pass. Never overwrite an in-flight batch.
-        auto& stream = pass.streams[2 * swapchain->getAquiredImageIndex() + unsigned(foreground)];
-        const size_t bytes = instances.size() * sizeof(PresentationInstance);
-        if (!stream || stream->getSize() < bytes)
-            stream = std::make_unique<VKBuffer>(device, std::max<size_t>(bytes, 65536), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        stream->MapMemory(0, bytes);
-        stream->Store(instances.data());
-        stream->UnmapMemory();
-        const auto extent = swapchain->getSwapchainExtent();
-        VkRect2D rect{{0, 0}, extent};
-        VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
-        auto projection = renderer.getCamera()->getViewProjectionMatrix();
-        if (foreground)
-        {
-            VkClearAttachment clear{};
-            clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            clear.clearValue.depthStencil.depth = 1;
-            VkClearRect full{rect, 0, 1};
-            vkCmdClearAttachments(command, 1, &clear, 1, &full);
-            projection = Matrix4f::PerspectiveProjection(frame.fov, viewport.width / viewport.height, 0.015f, 5.0f);
-            projection.m[5] *= -1;
-        }
-        VkDeviceSize offset = 0;
-        vkCmdSetViewport(command, 0, 1, &viewport);
-        vkCmdSetScissor(command, 0, 1, &rect);
-        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        vkCmdBindVertexBuffers(command, 0, 1, &stream->getBuffer(), &offset);
-        vkCmdPushConstants(command, pass.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, projection.m);
-        vkCmdDraw(command, foreground ? 324 : 6, uint32_t(instances.size()), 0, 0);
+        const auto &frame = renderer.presentation;
+        if (foreground ? !foregroundDepth || frame.foreground.empty() : frame.effects.empty()) return;
+        if (!presentation) presentation = std::make_unique<VKPresentation>(device, swapchain);
+        presentation->Draw(command, *this, renderer, foreground);
     }
 
     void VKRenderpass::RenderHDR(VKCommandBuffer *commandBuffer, VKRenderer &renderer, bool bloomEnabled,
@@ -1120,7 +792,7 @@ namespace Prehistoric {
         const auto extent = swapchain->getSwapchainExtent();
         const auto framebuffer = presentFramebuffers[swapchain->getAquiredImageIndex()];
         if (renderer.voxelView) {
-            const auto pass = editorOutput ? editorPass : presentPass;
+            const VkRenderPass pass = OutputPass();
             const auto center = renderer.voxelCenter;
             const float width = renderer.voxelExtent;
             VoxelCascadeSnapshot snapshot;

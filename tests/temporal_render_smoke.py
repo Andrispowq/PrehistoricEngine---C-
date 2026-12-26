@@ -24,6 +24,7 @@ class Driver:
 
 
 DRIVERS = {
+    'vulkan-lifetime': Driver('LIFETIME PASS', 'Inject Vulkan pass creation failures', frames=''),
     'temporal': Driver('TEMPORAL PASS: lifecycle'),
     'benchmark': Driver('TEMPORAL PASS: steady benchmark', 'Measure four steady effect modes', frames='', timeout=300),
     'render-controls': Driver('CONTROLS PASS', 'Exercise shared rendering keyboard shortcuts'),
@@ -36,8 +37,7 @@ DRIVERS = {
 }
 
 
-def build_driver(build, app, config, output):
-    target = f'{app}RenderSmoke'
+def build_driver(build, target, config, output):
     with (output / 'build.log').open('w') as log:
         command = ['cmake', '--build', str(build), '--config', config, '--parallel', '4', '--target', target]
         result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
@@ -73,6 +73,8 @@ def parse_args():
     parser.add_argument('--frames', type=int, default=120, help='Measured frames per benchmark mode')
     parser.add_argument('--moving-camera', action='store_true', help='Repeat a camera path in each benchmark mode')
     args = parser.parse_args()
+    if args.mode == 'vulkan-lifetime' and args.api != 'Vulkan':
+        parser.error('--vulkan-lifetime requires Vulkan')
     if args.default_scene and (args.app != 'Prehistoric' or args.mode not in ('render-controls', 'voxel-visual')):
         parser.error('--default-scene requires Prehistoric and a controls or voxel-visual test')
     if args.warmup < 2 or args.frames < 2:
@@ -182,7 +184,8 @@ def main():
     output = Path(tempfile.mkdtemp(prefix='prehistoric-render-', dir=args.output)).resolve()
     print(f'Artifacts: {output}', flush=True)
     build = args.build_dir.resolve()
-    executable = build_driver(build, args.app, args.config, output)
+    target = 'VulkanPassLifetime' if args.mode == 'vulkan-lifetime' else f'{args.app}RenderSmoke'
+    executable = build_driver(build, target, args.config, output)
     env = render_environment(args, output, build, driver)
     with (output / 'run.log').open('w') as log:
         process = subprocess.Popen([executable, args.mode], cwd=output, env=env, stdout=log,
@@ -198,13 +201,13 @@ def main():
                 process.wait()
             raise SystemExit(f'Timed out. See {output / "run.log"} for native context/window-service errors')
     log = (output / 'run.log').read_text(errors='replace')
-    tags = ('TEMPORAL', 'WORLD ', 'PROCEDURAL ', 'TERRAIN ', 'CONTROLS ', 'VOXEL VISUAL', 'VOXEL SCROLL')
+    tags = ('LIFETIME', 'TEMPORAL', 'WORLD ', 'PROCEDURAL ', 'TERRAIN ', 'CONTROLS ', 'VOXEL VISUAL', 'VOXEL SCROLL')
     for line in log.splitlines():
         if any(tag in line for tag in tags):
             print(line)
     if code or driver.marker not in log or 'Message severity: ERROR' in log:
         raise SystemExit(f'GPU smoke failed (exit {code}). See {output}/run.log')
-    print(f'PASS: {args.app} {args.mode} completed on {args.api}')
+    print(f'PASS: {target} {args.mode} completed on {args.api}')
 
 
 if __name__ == '__main__':

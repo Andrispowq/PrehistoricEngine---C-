@@ -3,7 +3,7 @@
 #include "VKAtmosphereParameters.h"
 #include "prehistoric/core/modules/atmosphere/Atmosphere.h"
 #include "platform/vulkan/framework/context/VKContext.h"
-#include "platform/vulkan/framework/swapchain/VKSwapchain.h"
+#include "platform/vulkan/framework/swapchain/VkSwapChain.h"
 #include "platform/vulkan/rendering/renderpass/VKRenderpass.h"
 #include "platform/vulkan/texture/VKTexture.h"
 #include "prehistoric/application/Application.h"
@@ -24,10 +24,6 @@ namespace Prehistoric {
         static_assert(offsetof(BackgroundConstants, sky) == AtmospherePushOffset);
         static_assert(sizeof(BackgroundConstants) == 120);
 
-        void Check(VkResult result) {
-            if (result != VK_SUCCESS)
-                PR_LOG_RUNTIME_ERROR("Failed to create Vulkan environment background (VkResult %d)!\n", result);
-        }
     }
 
     VKEnvironmentBackground::VKEnvironmentBackground(Window *window)
@@ -42,28 +38,29 @@ namespace Prehistoric {
         VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         layoutInfo.bindingCount = 1;
         layoutInfo.pBindings = &binding;
-        Check(vkCreateDescriptorSetLayout(device->getDevice(), &layoutInfo, nullptr, &descriptorLayout));
+        descriptorLayout.Create(device->getDevice(), vkCreateDescriptorSetLayout, layoutInfo);
 
         VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
         VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         poolInfo.maxSets = 1;
         poolInfo.poolSizeCount = 1;
         poolInfo.pPoolSizes = &poolSize;
-        Check(vkCreateDescriptorPool(device->getDevice(), &poolInfo, nullptr, &descriptorPool));
+        descriptorPool.Create(device->getDevice(), vkCreateDescriptorPool, poolInfo);
 
         VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocation.descriptorPool = descriptorPool;
         allocation.descriptorSetCount = 1;
-        allocation.pSetLayouts = &descriptorLayout;
-        Check(vkAllocateDescriptorSets(device->getDevice(), &allocation, &descriptorSet));
+        allocation.pSetLayouts = &descriptorLayout.Get();
+        CheckVulkan(vkAllocateDescriptorSets(device->getDevice(), &allocation, &descriptorSet),
+                    "vkAllocateDescriptorSets");
 
         VkPushConstantRange constants{stages, 0, sizeof(BackgroundConstants)};
         VkPipelineLayoutCreateInfo pipelineLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pipelineLayoutInfo.setLayoutCount = 1;
-        pipelineLayoutInfo.pSetLayouts = &descriptorLayout;
+        pipelineLayoutInfo.pSetLayouts = &descriptorLayout.Get();
         pipelineLayoutInfo.pushConstantRangeCount = 1;
         pipelineLayoutInfo.pPushConstantRanges = &constants;
-        Check(vkCreatePipelineLayout(device->getDevice(), &pipelineLayoutInfo, nullptr, &pipelineLayout));
+        pipelineLayout.Create(device->getDevice(), vkCreatePipelineLayout, pipelineLayoutInfo);
 
         RecreatePipeline();
     }
@@ -82,17 +79,16 @@ namespace Prehistoric {
     VkDescriptorImageInfo VKEnvironmentBackground::LoadSource(Window *window, const std::string& location) {
         if (location != sourceLocation) {
             texture.reset();
-            vkDestroySampler(device->getDevice(), sampler, nullptr);
-            sampler = VK_NULL_HANDLE;
+            sampler.Reset();
             sourceLocation = location;
         }
         if (!texture && !location.empty()) {
-            texture.reset(
+            auto source = std::unique_ptr<VKTexture>(
                 static_cast<VKTexture *>(TextureLoader::LoadTexture(window, location, Bilinear, ClampToEdge)));
 
             VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             VkFormatProperties properties{};
-            vkGetPhysicalDeviceFormatProperties(device->getPhysicalDevice(), texture->getImage()->getImageFormat(),
+            vkGetPhysicalDeviceFormatProperties(device->getPhysicalDevice(), source->getImage()->getImageFormat(),
                                                 &properties);
             samplerInfo.magFilter = samplerInfo.minFilter =
                                     properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
@@ -101,10 +97,11 @@ namespace Prehistoric {
             samplerInfo.mipmapMode = samplerInfo.minFilter == VK_FILTER_LINEAR
                                          ? VK_SAMPLER_MIPMAP_MODE_LINEAR
                                          : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            samplerInfo.maxLod = float(texture->getImage()->getMipLevels() - 1);
+            samplerInfo.maxLod = float(source->getImage()->getMipLevels() - 1);
             samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
             samplerInfo.addressModeV = samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            Check(vkCreateSampler(device->getDevice(), &samplerInfo, nullptr, &sampler));
+            sampler.Create(device->getDevice(), vkCreateSampler, samplerInfo);
+            texture = std::move(source);
         }
         return
         {
@@ -113,25 +110,15 @@ namespace Prehistoric {
         };
     }
 
-    VKEnvironmentBackground::~VKEnvironmentBackground() {
-        vkDestroyPipeline(device->getDevice(), atmospherePipeline, nullptr);
-        vkDestroyPipeline(device->getDevice(), pipeline, nullptr);
-        vkDestroyPipelineLayout(device->getDevice(), pipelineLayout, nullptr);
-        vkDestroyDescriptorPool(device->getDevice(), descriptorPool, nullptr);
-        vkDestroyDescriptorSetLayout(device->getDevice(), descriptorLayout, nullptr);
-        vkDestroySampler(device->getDevice(), sampler, nullptr);
-    }
+    VKEnvironmentBackground::~VKEnvironmentBackground() = default;
 
     void VKEnvironmentBackground::RecreatePipeline() {
-        vkDestroyPipeline(device->getDevice(), atmospherePipeline, nullptr);
-        vkDestroyPipeline(device->getDevice(), pipeline, nullptr);
-        pipeline = VK_NULL_HANDLE;
-
-        atmospherePipeline = swapchain->getRenderpass()->CreateFullscreenPipeline("vulkan/background/background_VS.spv",
-            "vulkan/atmosphere/scattering_FS.spv", pipelineLayout);
-        pipeline = swapchain->getRenderpass()->CreateFullscreenPipeline("vulkan/background/background_VS.spv",
-                                                                        "vulkan/background/background_FS.spv",
-                                                                        pipelineLayout);
+        auto *pass = swapchain->getRenderpass();
+        const char *vertex = "vulkan/background/background_VS.spv";
+        auto atmosphere = pass->CreateFullscreenPipeline(vertex, "vulkan/atmosphere/scattering_FS.spv", pipelineLayout);
+        auto background = pass->CreateFullscreenPipeline(vertex, "vulkan/background/background_FS.spv", pipelineLayout);
+        atmospherePipeline = std::move(atmosphere);
+        pipeline = std::move(background);
     }
 
     void VKEnvironmentBackground::Draw(VkCommandBuffer commandBuffer, const Camera *camera,

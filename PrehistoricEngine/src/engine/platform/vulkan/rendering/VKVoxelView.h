@@ -1,4 +1,5 @@
 #pragma once
+#include "platform/vulkan/util/VKDeviceHandle.h"
 
 #include "platform/vulkan/buffer/VKBuffer.h"
 #include <array>
@@ -112,7 +113,8 @@ namespace Prehistoric {
         VkDescriptorPool pool{};
         VkDescriptorSetLayout bakeSet{}, viewSet{};
         VkPipelineLayout bakeLayout{}, viewLayout{};
-        VkPipeline bakePipeline{}, viewPipeline{}, lightPipeline{};
+        VkPipeline bakePipeline{}, lightPipeline{};
+        VKPipelineHandle viewPipeline;
         VkPipelineLayout lightLayout{};
         VkDescriptorSetLayout lightSet{};
         VkDescriptorSet lightInputs{};

@@ -1,6 +1,6 @@
 #include "Includes.hpp"
 #include "VKFramebuffer.h"
-#include "platform/vulkan/rendering/renderpass/VKRenderpass.h"
+#include "platform/vulkan/util/VKDeviceHandle.h"
 
 namespace Prehistoric {
     VKFramebuffer::VKFramebuffer(VkDevice device, VkRenderPass renderpass, uint32_t width, uint32_t height,
@@ -15,9 +15,7 @@ namespace Prehistoric {
         framebufferInfo.height = height;
         framebufferInfo.layers = 1;
 
-        if (vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Failed to create framebuffer!\n");
-        }
+        CheckVulkan(vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer), "vkCreateFramebuffer");
     }
 
     VKFramebuffer::~VKFramebuffer() {

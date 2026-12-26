@@ -1,7 +1,7 @@
 #ifndef VK_IMAGE_H
 #define VK_IMAGE_H
 
-#include <vulkan/vulkan.h>
+#include "platform/vulkan/util/VKDeviceHandle.h"
 
 #include "platform/vulkan/framework/device/VKDevice.h"
 
@@ -18,7 +18,7 @@ namespace Prehistoric {
 
         VKImage(VKDevice *device, VkImage image, uint32_t mipLevels, VkFormat format, VkImageAspectFlagBits aspect);
 
-        ~VKImage();
+        ~VKImage() = default;
 
         void UploadImageData(ImageData data);
 
@@ -39,10 +39,13 @@ namespace Prehistoric {
         VkFormat format;
         VkImageLayout layout;
 
-        VkImageView imageView;
-        VkImage image;
-        VkDeviceMemory imageMemory = VK_NULL_HANDLE;
-        bool ownsImage = true;
+        void CreateView(VkImageAspectFlagBits aspect, uint32_t layers);
+
+        // Swapchain images are borrowed. Both paths own the view.
+        VkImage image{};
+        VKMemoryHandle imageMemory;
+        VKDeviceHandle<VkImage, vkDestroyImage> ownedImage;
+        VKDeviceHandle<VkImageView, vkDestroyImageView> imageView;
     };
 };
 

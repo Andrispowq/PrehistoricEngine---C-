@@ -1,10 +1,10 @@
 #ifndef VK_BUFFER_H
 #define VK_BUFFER_H
 
-#include <vulkan/vulkan.h>
+#include "platform/vulkan/util/VKDeviceHandle.h"
 
 #include "platform/vulkan/framework/device/VKDevice.h"
-#include "platform/vulkan/framework/swapchain/VKSwapchain.h"
+#include "platform/vulkan/framework/swapchain/VkSwapChain.h"
 
 namespace Prehistoric
 {
@@ -15,18 +15,24 @@ namespace Prehistoric
 	{
 	public:
 		VKBuffer(VKDevice* device, size_t size, VkBufferUsageFlags buFlags, VkMemoryPropertyFlags mpFlags);
-		virtual ~VKBuffer();
 
-		void MapMemory(size_t offset = 0, size_t size = -1);
+        virtual ~VKBuffer() = default;
+
+        void MapMemory(size_t offset = 0, size_t size = -1);
 		void UnmapMemory();
 
 		void Store(void* data);
 		void Copy(VKBuffer* src);
 
-		inline VkBuffer& getBuffer() { return buffer; }
-		inline VkDeviceMemory& getMemory() { return memory; }
+        const VkBuffer &getBuffer() const {
+            return buffer.Get();
+        }
 
-		inline size_t getSize() const { return size; }
+        const VkDeviceMemory &getMemory() const {
+            return memory.Get();
+        }
+
+        inline size_t getSize() const { return size; }
 		inline void setSize(size_t size) { this->size = size; }
 
 		//We allow for copying and moving in this case because it is meant to be used in a platform-dependant way
@@ -36,14 +42,14 @@ namespace Prehistoric
 	private:
 		VKDevice* device;
 
-		VkBuffer buffer;
-		VkDeviceMemory memory;
-		size_t size;
+        VKMemoryHandle memory;
+        VKDeviceHandle<VkBuffer, vkDestroyBuffer> buffer;
+        size_t size;
 
-		void* mapped;
-		size_t mapped_size;
+        void *mapped = nullptr;
+        size_t mapped_size = 0;
 
-		VkBufferUsageFlags buFlags;
+        VkBufferUsageFlags buFlags;
 		VkMemoryPropertyFlags mpFlags;
 	};
 };

@@ -1,4 +1,5 @@
 #pragma once
+#include "platform/vulkan/util/VKDeviceHandle.h"
 #include "platform/vulkan/texture/VKImage.h"
 #include "platform/vulkan/rendering/framebuffer/VKFramebuffer.h"
 #include "platform/vulkan/buffer/VKBuffer.h"
@@ -11,8 +12,6 @@ namespace Prehistoric {
     public:
         explicit VKTemporalPass(VKRenderpass &owner);
 
-        ~VKTemporalPass();
-
         VkImageView Render(VKRenderer &renderer);
 
     private:
@@ -20,11 +19,11 @@ namespace Prehistoric {
         VkDevice device{};
         VkExtent2D extent{};
         VkFormat motionFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
-        VkRenderPass velocityPass{}, motionPass{};
-        VkDescriptorSetLayout setLayout{};
-        VkPipelineLayout layout{}, geometryLayout{};
-        VkPipeline velocities[3]{}, resolve{}, filter{};
-        VkDescriptorPool pool{};
+        // Declare dependencies first so construction failure unwinds in the same order as shutdown.
+        VKRenderPassHandle velocityPass, motionPass;
+        VKSetLayoutHandle setLayout;
+        VKPipelineLayoutHandle layout, geometryLayout;
+        VKPipelineHandle velocities[3], resolve, filter;
         std::unique_ptr<VKImage> images[8], depth;
         std::unique_ptr<VKFramebuffer> frames[8];
 
@@ -36,7 +35,8 @@ namespace Prehistoric {
         };
 
         std::vector<Frame> slots;
-        VkQueryPool timers{};
+        VKDescriptorPoolHandle pool;
+        VKDeviceHandle<VkQueryPool, vkDestroyQueryPool> timers;
         double timestampMs = 0;
         uint64_t timestampMask = 0;
         std::vector<bool> queried;

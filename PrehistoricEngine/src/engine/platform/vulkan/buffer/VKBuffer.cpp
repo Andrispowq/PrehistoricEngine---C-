@@ -12,12 +12,9 @@ namespace Prehistoric
 		bufferInfo.usage = buFlags;
 		bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-		if (vkCreateBuffer(device->getDevice(), &bufferInfo, nullptr, &buffer) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to create buffer!\n");
-		}
+        buffer.Create(device->getDevice(), vkCreateBuffer, bufferInfo);
 
-		VkMemoryRequirements memRequirements;
+        VkMemoryRequirements memRequirements;
 		vkGetBufferMemoryRequirements(device->getDevice(), buffer, &memRequirements);
 
 		VkMemoryAllocateInfo allocInfo = {};
@@ -25,19 +22,9 @@ namespace Prehistoric
 		allocInfo.allocationSize = memRequirements.size;
 		allocInfo.memoryTypeIndex = VKUtil::FindMemoryType(device->getPhysicalDevice(), memRequirements.memoryTypeBits, mpFlags);
 
-		if (vkAllocateMemory(device->getDevice(), &allocInfo, nullptr, &memory) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to allocate buffer memory!\n");
-		}
-
-		vkBindBufferMemory(device->getDevice(), buffer, memory, 0);
-	}
-
-	VKBuffer::~VKBuffer()
-	{
-		vkDestroyBuffer(device->getDevice(), buffer, nullptr);
-		vkFreeMemory(device->getDevice(), memory, nullptr);
-	}
+        memory.Create(device->getDevice(), vkAllocateMemory, allocInfo);
+        CheckVulkan(vkBindBufferMemory(device->getDevice(), buffer, memory, 0), "vkBindBufferMemory");
+    }
 
 	void VKBuffer::MapMemory(size_t offset, size_t size)
 	{
@@ -61,84 +48,23 @@ namespace Prehistoric
 		VKUtil::CopyBuffer(device, src->buffer, buffer, size);
 	}
 
-	VKBuffer::VKBuffer(const VKBuffer& other)
-		: device(other.device), size(other.size), buFlags(other.buFlags), mpFlags(other.mpFlags)
+    // As before, copying creates matching storage. Copy() transfers its contents.
+    VKBuffer::VKBuffer(const VKBuffer& other)
+        : VKBuffer(other.device, other.size, other.buFlags, other.mpFlags) {
+    }
+
+    VKBuffer::VKBuffer(VKBuffer &&other) noexcept = default;
+
+    VKBuffer& VKBuffer::operator=(VKBuffer other)
 	{
-		VkBufferCreateInfo bufferInfo = {};
-		bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		bufferInfo.size = size;
-		bufferInfo.usage = buFlags;
-		bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-		if (vkCreateBuffer(device->getDevice(), &bufferInfo, nullptr, &buffer) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to create buffer!\n");
-		}
-
-		VkMemoryRequirements memRequirements;
-		vkGetBufferMemoryRequirements(device->getDevice(), buffer, &memRequirements);
-
-		VkMemoryAllocateInfo allocInfo = {};
-		allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-		allocInfo.allocationSize = memRequirements.size;
-		allocInfo.memoryTypeIndex = VKUtil::FindMemoryType(device->getPhysicalDevice(), memRequirements.memoryTypeBits, mpFlags);
-
-		if (vkAllocateMemory(device->getDevice(), &allocInfo, nullptr, &memory) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to allocate buffer memory!\n");
-		}
-
-		vkBindBufferMemory(device->getDevice(), buffer, memory, 0);
-
-		//VKUtil::CopyBuffer(device, other.buffer, buffer, size);
+        std::swap(device, other.device);
+        std::swap(buffer, other.buffer);
+        std::swap(memory, other.memory);
+        std::swap(size, other.size);
+        std::swap(mapped, other.mapped);
+        std::swap(mapped_size, other.mapped_size);
+        std::swap(buFlags, other.buFlags);
+        std::swap(mpFlags, other.mpFlags);
+        return *this;
 	}
-
-	VKBuffer::VKBuffer(VKBuffer&& other) noexcept
-	{
-		this->device = other.device;
-		this->size = other.size;
-		this->buFlags = other.buFlags;
-		this->mpFlags = other.mpFlags;
-
-		this->buffer = other.buffer;
-		this->memory = other.memory;
-		other.buffer = 0;
-		other.memory = 0;
-	}
-
-	VKBuffer& VKBuffer::operator=(VKBuffer other)
-	{
-		this->device = other.device;
-		this->size = other.size;
-		this->buFlags = other.buFlags;
-		this->mpFlags = other.mpFlags;
-
-		VkBufferCreateInfo bufferInfo = {};
-		bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-		bufferInfo.size = size;
-		bufferInfo.usage = buFlags;
-		bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-		if (vkCreateBuffer(device->getDevice(), &bufferInfo, nullptr, &buffer) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to create buffer!\n");
-		}
-
-		VkMemoryRequirements memRequirements;
-		vkGetBufferMemoryRequirements(device->getDevice(), buffer, &memRequirements);
-
-		VkMemoryAllocateInfo allocInfo = {};
-		allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-		allocInfo.allocationSize = memRequirements.size;
-		allocInfo.memoryTypeIndex = VKUtil::FindMemoryType(device->getPhysicalDevice(), memRequirements.memoryTypeBits, mpFlags);
-
-		if (vkAllocateMemory(device->getDevice(), &allocInfo, nullptr, &memory) != VK_SUCCESS)
-		{
-			PR_LOG_RUNTIME_ERROR("Failed to allocate buffer memory!\n");
-		}
-
-		vkBindBufferMemory(device->getDevice(), buffer, memory, 0);
-
-		return *this;
-	}
-};
+}

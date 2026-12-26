@@ -200,7 +200,7 @@ namespace Prehistoric {
         vkDestroyPipelineLayout(device, terrainLayout, nullptr);
         vkDestroyDescriptorSetLayout(device, terrainSet, nullptr);
         vkDestroyPipeline(device, bakePipeline, nullptr);
-        vkDestroyPipeline(device, viewPipeline, nullptr);
+        viewPipeline.Reset();
         vkDestroyPipelineLayout(device, bakeLayout, nullptr);
         vkDestroyPipelineLayout(device, viewLayout, nullptr);
         vkDestroyDescriptorSetLayout(device, bakeSet, nullptr);

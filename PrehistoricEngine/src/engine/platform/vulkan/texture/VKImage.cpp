@@ -28,9 +28,8 @@ namespace Prehistoric {
         imageCI.samples = samples;
         imageCI.flags = 0; // Optional
 
-        if (vkCreateImage(device->getDevice(), &imageCI, nullptr, &image) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Failed to create an image!\n");
-        }
+        ownedImage.Create(device->getDevice(), vkCreateImage, imageCI);
+        image = ownedImage;
 
         VkMemoryRequirements memRequirements;
         vkGetImageMemoryRequirements(device->getDevice(), image, &memRequirements);
@@ -41,13 +40,17 @@ namespace Prehistoric {
         allocInfo.memoryTypeIndex = VKUtil::FindMemoryType(device->getPhysicalDevice(), memRequirements.memoryTypeBits,
                                                            memoryFlags);
 
-        if (vkAllocateMemory(device->getDevice(), &allocInfo, nullptr, &imageMemory) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Failed to allocate image memory!\n");
-        }
+        imageMemory.Create(device->getDevice(), vkAllocateMemory, allocInfo);
+        CheckVulkan(vkBindImageMemory(device->getDevice(), image, imageMemory, 0), "vkBindImageMemory");
+        CreateView(aspect, layers);
+    }
 
-        vkBindImageMemory(device->getDevice(), image, imageMemory, 0);
+    VKImage::VKImage(VKDevice *device, VkImage image, uint32_t mipLevels, VkFormat format, VkImageAspectFlagBits aspect)
+        : device(device), mipLevels(mipLevels), format(format), image(image) {
+        CreateView(aspect, 1);
+    }
 
-        //Create the image view
+    void VKImage::CreateView(VkImageAspectFlagBits aspect, uint32_t layers) {
         VkImageViewCreateInfo imageViewCI = {};
         imageViewCI.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         imageViewCI.image = image;
@@ -65,43 +68,7 @@ namespace Prehistoric {
         imageViewCI.subresourceRange.baseArrayLayer = 0;
         imageViewCI.subresourceRange.layerCount = layers;
 
-        if (vkCreateImageView(device->getDevice(), &imageViewCI, nullptr, &imageView) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Failed to create an image view!\n");
-        }
-    }
-
-    VKImage::VKImage(VKDevice *device, VkImage image, uint32_t mipLevels, VkFormat format, VkImageAspectFlagBits aspect)
-        : device(device), image(image), mipLevels(mipLevels), format(format), ownsImage(false) {
-        //Create the image view
-        VkImageViewCreateInfo imageViewCI = {};
-        imageViewCI.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        imageViewCI.image = image;
-        imageViewCI.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        imageViewCI.format = format;
-
-        imageViewCI.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-        imageViewCI.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-        imageViewCI.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-        imageViewCI.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-
-        imageViewCI.subresourceRange.aspectMask = aspect;
-        imageViewCI.subresourceRange.baseMipLevel = 0;
-        imageViewCI.subresourceRange.levelCount = mipLevels;
-        imageViewCI.subresourceRange.baseArrayLayer = 0;
-        imageViewCI.subresourceRange.layerCount = 1;
-
-        if (vkCreateImageView(device->getDevice(), &imageViewCI, nullptr, &imageView) != VK_SUCCESS) {
-            PR_LOG_RUNTIME_ERROR("Failed to create an image view!\n");
-        }
-    }
-
-    VKImage::~VKImage() {
-        vkDestroyImageView(device->getDevice(), imageView, nullptr);
-
-        if (ownsImage) {
-            vkDestroyImage(device->getDevice(), image, nullptr);
-            vkFreeMemory(device->getDevice(), imageMemory, nullptr);
-        }
+        imageView.Create(device->getDevice(), vkCreateImageView, imageViewCI);
     }
 
     void VKImage::UploadImageData(ImageData data) {

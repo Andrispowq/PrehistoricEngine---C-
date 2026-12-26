@@ -3,7 +3,7 @@
 
 #include <memory>
 #include <string>
-#include <vulkan/vulkan.h>
+#include "platform/vulkan/util/VKDeviceHandle.h"
 
 namespace Prehistoric {
     class Window;
@@ -34,15 +34,12 @@ namespace Prehistoric {
 
         std::string sourceLocation;
         std::unique_ptr<VKTexture> texture;
-        VkSampler sampler = VK_NULL_HANDLE;
-
-        VkDescriptorSetLayout descriptorLayout = VK_NULL_HANDLE;
-        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
-
-        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-        VkPipeline atmospherePipeline = VK_NULL_HANDLE;
-        VkPipeline pipeline = VK_NULL_HANDLE;
+        VKSamplerHandle sampler;
+        VKSetLayoutHandle descriptorLayout;
+        VKDescriptorPoolHandle descriptorPool;
+        VkDescriptorSet descriptorSet{};
+        VKPipelineLayoutHandle pipelineLayout;
+        VKPipelineHandle atmospherePipeline, pipeline;
     };
 }
 

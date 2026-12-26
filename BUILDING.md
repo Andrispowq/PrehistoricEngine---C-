@@ -559,16 +559,39 @@ resource lifetimes, supported geometry, diagnostics, GPU timings and validation.
 Existing worlds leave both effects disabled.
 
 The [native render tests](scripts/native-tests.cmake) are optional and require a desktop, GPU and Vulkan SDK.
-After generating CMake with `premake5 cmake`, run the world suites, driver isolation checks and voxel scroll tests
-together.
+After generating CMake with `premake5 cmake`, run the world suites, driver isolation, Vulkan lifetime and voxel
+scroll checks together.
 
 ```sh
 cmake --preset debug -DPREHISTORIC_DESKTOP_TESTS=ON
 ctest --test-dir build/debug -L desktop --output-on-failure
 ```
 
-The scripts build the two smoke executables on demand. The CPU-only `tests` preset stays independent.
+The scripts build the native test executables on demand. The CPU-only `tests` preset stays independent.
 Reconfigure with `-DPREHISTORIC_DESKTOP_TESTS=OFF` to return to the default.
+
+### Vulkan pass lifetime
+
+Run `python3 tests/temporal_render_smoke.py --vulkan-lifetime` to exercise construction and cleanup on a real
+device. Only the [lifetime test executable](tests/vulkan_pass_lifetime.cpp) intercepts Vulkan calls. It records
+a successful run, fails each observed creation, allocation and memory bind in turn, and checks for leaked or
+multiply destroyed handles. It then retries and renders a frame with two cascades, world effects and a foreground
+model. Use the temporal lifecycle tests above for resize, MSAA changes and TAA toggling.
+
+The [scoped Vulkan handles](PrehistoricEngine/src/engine/platform/vulkan/util/VKDeviceHandle.h) follow the
+ownership model of [Vulkan-Hpp](https://github.com/KhronosGroup/Vulkan-Hpp/blob/main/docs/Usage.md) while keeping
+the current C API. A pass declares its dependencies first so partially constructed passes unwind in reverse order.
+The swapchain owns its images. The wrapper owns their views. Descriptor sets share the
+[lifetime of their pool](https://docs.vulkan.org/refpages/latest/refpages/source/vkDestroyDescriptorPool.html).
+Callers must still wait for submitted work before retiring resources.
+
+The test uses
+the [successive-failure technique described by Abrahams](https://www.boost.org/doc/libs/1_31_0/more/generic_exception_safety.html).
+The small set of constructor paths makes exhaustive replay of the observed calls practical. Broader
+[fault-injection fuzzing](https://arxiv.org/abs/2407.04297) can explore more input-dependent paths.
+Pass ordering stays explicit in the Vulkan backend.
+A [frame graph like Filament's](https://google.github.io/filament/notes/framegraph.html)
+would also take responsibility for scheduling and resource reuse.
 
 ## Volumetric lighting test
 

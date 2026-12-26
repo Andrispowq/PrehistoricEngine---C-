@@ -240,9 +240,7 @@ namespace Prehistoric {
     VkBuffer VKRenderer::GetVoxelGeometryBuffer(unsigned cascade) const {
         if (cascade >= MaxVoxelCascades || !SupportsVoxelResolution(voxelResolution)) return VK_NULL_HANDLE;
         if (cascade == 0) return renderpass->Voxels(voxelResolution, true).Buffer();
-        return cascade < voxelCascadeCount && renderpass->farVoxels[cascade - 1]
-                   ? renderpass->farVoxels[cascade - 1]->Buffer()
-                   : VK_NULL_HANDLE;
+        return cascade < voxelCascadeCount ? renderpass->FarVoxelBuffer(cascade) : VK_NULL_HANDLE;
     }
 
     VkBuffer VKRenderer::GetVoxelBuffer() const {

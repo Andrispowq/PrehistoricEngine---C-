@@ -31,8 +31,7 @@ namespace Prehistoric {
             }
         }
 
-        PR_LOG_RUNTIME_ERROR("Failed to find suitable memory type!\n");
-        return 0;
+        throw std::runtime_error("No compatible Vulkan memory type");
     }
 
     void VKUtil::CopyBuffer(VKDevice *device, VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) {
