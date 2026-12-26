@@ -2,6 +2,7 @@
 #include "VoxelScroll.h"
 #include <array>
 #include <cstddef>
+#include <iterator>
 
 namespace Prehistoric {
     inline constexpr unsigned MaxVoxelCascades = 6;
@@ -63,18 +64,73 @@ namespace Prehistoric {
         }
     };
 
-    inline uint32_t VoxelPyramid(unsigned n) { return (8u * n * n * n - 1u) / 7u; }
+    inline constexpr int VoxelResolutions[] = {64, 128, 256, 512, 1024};
+    inline constexpr unsigned MaxVoxelEdge = VoxelResolutions[std::size(VoxelResolutions) - 1];
 
-    inline size_t VoxelFilterBytes(unsigned resolution) {
-        return 8ull * (VoxelPyramid(resolution) + 6 * VoxelPyramid(resolution / 2));
+    inline constexpr unsigned VoxelCascadeCount(unsigned requested) {
+        return std::clamp(requested, 1u, MaxVoxelCascades);
+    }
+
+    // Bound the edge before cubing it. All chains and six cascades then fit in 64 bits.
+    inline constexpr uint64_t VoxelCells(unsigned edge) {
+        if (!edge || edge > MaxVoxelEdge || (edge & (edge - 1))) return 0;
+        return uint64_t(edge) * edge * edge;
+    }
+
+    inline constexpr uint64_t VoxelPyramid(unsigned edge) {
+        const auto cells = VoxelCells(edge);
+        return cells ? (8 * cells - 1) / 7 : 0;
+    }
+
+    inline constexpr uint64_t VoxelFilterBytes(unsigned edge) {
+        const auto pyramid = VoxelPyramid(edge);
+        return pyramid ? 8 * (pyramid + 6 * VoxelPyramid(edge / 2)) : 0;
+    }
+
+    inline constexpr uint64_t VoxelCascadeWords(unsigned edge) {
+        return VoxelPyramid(edge) + VoxelFilterBytes(edge) / sizeof(uint32_t);
+    }
+
+    inline constexpr uint64_t VoxelSnapshotBytes(unsigned edge, unsigned count) {
+        if (edge < 64 || !VoxelPyramid(edge)) return 0;
+        const auto far = VoxelCascadeCount(count) - 1;
+        return sizeof(VoxelCascadeSnapshot) + sizeof(uint32_t) * (
+                   VoxelCascadeWords(edge) + far * VoxelCascadeWords(64));
+    }
+
+    inline constexpr bool VoxelOffsetsFit(uint64_t bytes) {
+        return bytes && bytes <= uint64_t(UINT32_MAX) * sizeof(uint32_t) && bytes <= SIZE_MAX;
+    }
+
+    struct VoxelLimits {
+        uint64_t storageRange;
+        uint64_t budget;
+        uint64_t transferLimit = UINT64_MAX;
+
+        bool Fits(uint64_t snapshot, uint64_t working, uint64_t transfer = 0) const {
+            return VoxelOffsetsFit(snapshot) && snapshot <= storageRange && transfer <= transferLimit &&
+                   snapshot <= budget && working <= budget - snapshot;
+        }
+    };
+
+    template<typename Supports>
+    int SelectVoxelResolutionIndex(int requested, Supports supports) {
+        for (int i = int(std::size(VoxelResolutions)) - 1; i >= 0; --i) {
+            const int edge = VoxelResolutions[i];
+            if (edge <= requested && supports(edge)) return i;
+        }
+        return -1;
     }
 
     inline size_t MakeVoxelCascades(VoxelCascadeSnapshot &snapshot, unsigned nearResolution,
                                     unsigned count, const std::array<float, 3> &center,
                                     float width, bool directional) {
         snapshot = {};
-        snapshot.meta = {std::clamp(count, 1u, MaxVoxelCascades), unsigned(directional), 0, 0};
-        uint32_t words = sizeof(snapshot) / 4;
+        const auto bytes = VoxelSnapshotBytes(nearResolution, count);
+        // Reject the complete layout before publishing even the first shader offset.
+        if (!VoxelOffsetsFit(bytes)) return 0;
+        snapshot.meta = {VoxelCascadeCount(count), unsigned(directional), 0, 0};
+        uint64_t words = sizeof(snapshot) / sizeof(uint32_t);
         for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
             const unsigned n = i ? 64 : nearResolution;
             const float extent = width * float(1u << i);
@@ -85,9 +141,9 @@ namespace Prehistoric {
                 SnapVoxelCenter(center[2], cell) - extent / 2, extent
             };
             const auto pyramid = VoxelPyramid(n);
-            snapshot.grids[i] = {n, words, words + pyramid, words + 3 * pyramid};
-            words += 3 * pyramid + 12 * (pyramid - n * n * n);
+            snapshot.grids[i] = {n, uint32_t(words), uint32_t(words + pyramid), uint32_t(words + 3 * pyramid)};
+            words += VoxelCascadeWords(n);
         }
-        return size_t(words) * 4;
+        return size_t(bytes);
     }
 }

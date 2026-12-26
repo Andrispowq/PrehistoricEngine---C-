@@ -127,9 +127,23 @@ preservation and a translating strip against an analytic exposure reference
 (absolute intensity error below 0.06). This isolates algorithm behavior; the
 application smoke tests exercise real sampled images and pipeline interfaces.
 
-The native smoke builds a scratch executable against `build/debug` using Ninja's
-actual compile/link commands. It copies configuration and worlds into a temporary
-working tree, reduces environment bake sizes, and exercises a 70-frame lifecycle sequence after bounded history warm-up.
+The [native smoke runner](../tests/temporal_render_smoke.py) builds `PrehistoricRenderSmoke` or
+`PrehistoricEditorRenderSmoke` through CMake. Each target links the real app factory to a
+[test entry point](../tests/render_smoke.cpp) that attaches the selected driver. Normal application targets
+do not include test overlays. As in
+the [Khronos Vulkan samples](https://github.com/KhronosGroup/Vulkan-Samples/blob/main/docs/build.adoc),
+CMake handles the native build. It supplies the executable path for the selected configuration.
+
+After regenerating with `premake5 cmake`, reload the CMake project in CLion. The runner defaults to
+`build/debug` and `--config Debug`. Use `--build-dir cmake-build-debug` for CLion's Makefiles build.
+See [BUILDING.md](../BUILDING.md#motion-blur-and-temporal-antialiasing) for optional
+[CTest registration](https://cmake.org/cmake/help/latest/command/add_test.html).
+
+Each invocation creates a [private run directory](https://docs.python.org/3/library/tempfile.html#tempfile.mkdtemp)
+under `--output` or the system temporary directory. The printed `Artifacts` path contains the build log, run log,
+captures and copies of settings and worlds. Reusing the same parent leaves prior runs and unrelated files intact.
+The default driver reduces environment bake sizes and exercises a 70-frame lifecycle sequence after bounded history
+warm-up.
 Use `--no-gi` to isolate temporal processing, `--world` to choose a diagnostic world,
 or `--water` to add a waterline/bloom/DoF stress test. It checks world-settings
 round-trip, moves the
@@ -168,8 +182,7 @@ fresh GPU observations. Captures after switching were inspected. OpenGL live swi
 verification on a host supporting OpenGL 4.5; this macOS host provides only 4.1.
 
 The final full Debug rebuild and native Vulkan checks also cover releasing borrowed swapchain-image wrappers during
-MSAA rebuilds. Reusing a smoke output directory now refreshes configuration/world inputs so previous diagnostic
-scenes cannot silently contaminate a baseline.
+MSAA rebuilds.
 
 One final Apple M1/MoltenVK trial at 1920×1080, MSAA off, Midnight Sponza with GI, 60 warm-up frames and 120 measured
 frame intervals per mode produced these median whole-frame intervals (Debug editor, validation enabled, no captures):

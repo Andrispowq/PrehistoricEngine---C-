@@ -53,7 +53,7 @@ namespace Prehistoric {
         void Mark(VkCommandBuffer cmd, Timing stage, bool end);
         void StartTimings(VkCommandBuffer cmd, VKRenderer& renderer);
 
-        static size_t GridBytes(unsigned resolution, bool lighting);
+        static uint64_t GridBytes(unsigned resolution, bool lighting);
 
         VkBuffer Buffer() const { return cells->getBuffer(); }
         const uint32_t resolution;

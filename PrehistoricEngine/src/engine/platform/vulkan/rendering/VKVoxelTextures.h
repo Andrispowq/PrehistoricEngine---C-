@@ -4,6 +4,11 @@
 #include "prehistoric/common/rendering/VoxelCascades.h"
 
 namespace Prehistoric {
+    inline uint64_t VoxelRadianceOffset(unsigned edge) {
+        // Align the radiance chain following occupancy, surface and emission to two words.
+        return ((VoxelPyramid(edge) + 2 * VoxelCells(edge) + 1) & ~1ull) * sizeof(uint32_t);
+    }
+
     class VKVoxelTextures {
         struct Chain {
             VkImage image{};
@@ -132,7 +137,7 @@ namespace Prehistoric {
             {
                 if (!(work & (1u << cascade))) continue;
                 const unsigned size = cascade ? 64 : resolution;
-                VkDeviceSize offset = ((VoxelPyramid(size) + 2 * size * size * size + 1) & ~1u) * 4ull;
+                VkDeviceSize offset = VoxelRadianceOffset(size);
                 for (unsigned index = 0; index < (cascade ? 2u : nearChains); ++index)
                 {
                     const auto& chain = chains[cascade ? nearChains + index : index];

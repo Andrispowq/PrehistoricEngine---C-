@@ -158,7 +158,7 @@ namespace Prehistoric {
                 const int count = static_cast<int>(std::size(GLVoxelRendererPass::Resolutions));
                 for (int step = 1; step <= count; ++step) {
                     const int index = (settings->resolutionIndex + step) % count;
-                    if (!pass->CanUseResolution(index)) continue;
+                    if (!pass->SupportsVoxelResolution(VoxelResolutions[index])) continue;
                     settings->resolutionIndex = index;
                     break;
                 }

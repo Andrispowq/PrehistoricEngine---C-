@@ -29,6 +29,16 @@ namespace Prehistoric {
         ResetTemporalHistory();
     }
 
+    void Renderer::DisableVoxelGrid(bool &view, bool &illumination, bool &shadows) {
+        view = illumination = shadows = false;
+        voxelCascadeBytes = voxelPublishedBytes = 0;
+        voxelScheduled = 0;
+        voxelFilterActive = false;
+        voxelUpdate = {};
+        voxelCascadeUpdates = {};
+        PR_LOG_WARNING("Voxel GI unavailable. No supported grid fits the current device limits and budget.\n");
+    }
+
     void Renderer::UpdateVoxelFollow(unsigned resolution) {
         voxelUpdate = {};
         if (!voxelFollowCamera || !resolution) return;
@@ -155,6 +165,9 @@ namespace Prehistoric {
             return;
         }
         UpdateEnvironmentLighting();
+        // Fallback can disable voxel view and a snapped volume jump can invalidate history.
+        // Resolve both before choosing temporal effects and collecting this frame's transforms.
+        PrepareVoxelGrid();
         const bool useTemporal = UseTemporalEffects();
         if (useTemporal) {
             const auto extent = GetRenderExtent();

@@ -194,24 +194,39 @@ namespace Prehistoric {
     }
 
     bool VKRenderer::SupportsVoxelResolution(int size) const {
+        const auto snapshot = VoxelSnapshotBytes(size, voxelCascadeCount);
+        if (!VoxelOffsetsFit(snapshot)) return false;
         auto *gpu = static_cast<VKDevice *>(window->getContext()->getDevices());
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(gpu->getPhysicalDevice(), &properties);
         VkPhysicalDeviceMemoryProperties memory;
         vkGetPhysicalDeviceMemoryProperties(gpu->getPhysicalDevice(), &memory);
         VkDeviceSize heap = 0;
-        for (unsigned i = 0; i < memory.memoryHeapCount; ++i)
-            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+        for (unsigned i = 0; i < memory.memoryHeapCount; ++i) {
+            if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
                 heap = std::max(heap, memory.memoryHeaps[i].size);
-        VoxelCascadeSnapshot snapshot;
-        const auto snapshotBytes = MakeVoxelCascades(snapshot, size, voxelCascadeCount, {0, 0, 0}, voxelExtent,
-                                                     voxelDirectional);
-        auto bytes = snapshotBytes + VKVoxelView::GridBytes(size, true);
-        if (size <= 128) bytes += VoxelFilterBytes(size) + (snapshot.meta[0] - 1) * VoxelFilterBytes(64);
-        bytes += (snapshot.meta[0] - 1) * VKVoxelView::GridBytes(64, true);
-        return snapshotBytes <= properties.limits.maxStorageBufferRange &&
-               VKVoxelView::GridBytes(size, true) <= properties.limits.maxStorageBufferRange &&
-               bytes <= heap / 4 && bytes <= 768ull * 1024 * 1024;
+            }
+        }
+        const VoxelLimits limits{properties.limits.maxStorageBufferRange, std::min<uint64_t>(heap / 4, 768ull << 20)};
+        const auto grid = VKVoxelView::GridBytes(size, true);
+        const auto far = VoxelCascadeCount(voxelCascadeCount) - 1;
+        auto working = grid + far * VKVoxelView::GridBytes(64, true);
+        if (size <= 128) working += VoxelFilterBytes(size) + far * VoxelFilterBytes(64);
+        return grid <= limits.storageRange && limits.Fits(snapshot, working);
+    }
+
+    void VKRenderer::PrepareVoxelGrid() {
+        if (voxelView || voxelGI || voxelSunShadows) {
+            const int index = SelectVoxelResolutionIndex(voxelResolution, [this](int size) {
+                return SupportsVoxelResolution(size);
+            });
+            if (index < 0) {
+                DisableVoxelGrid(voxelView, voxelGI, voxelSunShadows);
+                return;
+            }
+            voxelResolution = VoxelResolutions[index];
+        }
+        UpdateVoxelFollow(unsigned(voxelResolution));
     }
 
     VkDescriptorImageInfo VKRenderer::GetVoxelScreenInput(int index) const {
@@ -223,6 +238,7 @@ namespace Prehistoric {
     }
 
     VkBuffer VKRenderer::GetVoxelGeometryBuffer(unsigned cascade) const {
+        if (cascade >= MaxVoxelCascades || !SupportsVoxelResolution(voxelResolution)) return VK_NULL_HANDLE;
         if (cascade == 0) return renderpass->Voxels(voxelResolution, true).Buffer();
         return cascade < voxelCascadeCount && renderpass->farVoxels[cascade - 1]
                    ? renderpass->farVoxels[cascade - 1]->Buffer()
@@ -234,10 +250,6 @@ namespace Prehistoric {
     }
 
     void VKRenderer::RenderScene() {
-        while ((voxelView || voxelGI || voxelSunShadows) && voxelResolution > 64 && !SupportsVoxelResolution(
-                   voxelResolution))
-            voxelResolution /= 2;
-        UpdateVoxelFollow(unsigned(voxelResolution));
         if (voxelView) {
             getDrawCommandBuffer()->BindBuffer();
             return;

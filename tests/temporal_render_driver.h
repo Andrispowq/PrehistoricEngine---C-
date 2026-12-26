@@ -1,5 +1,5 @@
 #pragma once
-// Included only by the scratch executable built by temporal_render_smoke.py.
+// Shared by the dedicated render smoke targets.
 #include "prehistoric/application/Application.h"
 #include "platform/vulkan/rendering/VKRenderer.h"
 #include "platform/opengl/rendering/GLRenderer.h"

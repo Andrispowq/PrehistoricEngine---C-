@@ -534,16 +534,19 @@ Run the scene contracts, round trips and rendered-frame checks from the reposito
 
 ```sh
 python3 tests/temporal_render_smoke.py --api Vulkan --app Prehistoric --world-suite
+python3 tests/temporal_render_smoke.py --api Vulkan --app PrehistoricEditor --world-suite --width 960 --height 540
 python3 tests/vulkan_ibl_smoke.py
 ```
 
-On Apple M1 with MoltenVK, the sample app loaded, round-tripped and rendered all 20 JSON and three legacy
-`.wrld` worlds. The editor variant (`--app PrehistoricEditor --world-suite --width 960 --height 540`) currently
-stops during the procedural rendering check in [VKTemporalPass.cpp](PrehistoricEngine/src/engine/platform/vulkan/rendering/VKTemporalPass.cpp)
-when a model transform is missing from temporal history. Scene contracts covered source exclusivity, replacement, failed HDR selection,
+On Apple M1 with MoltenVK, the sample and editor each loaded, round-tripped and rendered all 20 JSON and three
+legacy `.wrld` worlds. The editor also passed the procedural scene check at 640×360 and 960×540.
+Grid selection and camera following run before temporal history collection so a camera jump can reset history
+without clearing the current frame's transforms. Scene contracts covered source exclusivity, replacement, failed HDR
+selection,
 rotation-only invalidation, legacy migration, New World, duplicated hierarchies and independent mesh overrides.
 The native editor lifecycle passed resize, minimize/restore, rebake, temporal reset and live MSAA changes.
-Rendered captures verified both fresh and migrated panel layouts. The sample world suite reported no Vulkan validation errors.
+Rendered captures verified both fresh and migrated panel layouts. Both world suites reported no Vulkan validation
+errors.
 
 The IBL readback test includes rotated directional lighting. OpenGL runtime checks require a host supporting the
 engine's requested OpenGL 4.5; macOS exposes only 4.1.
@@ -554,6 +557,18 @@ Both backends expose opt-in motion blur and native-resolution TAA. The
 [temporal rendering guide](docs/MOTION_TEMPORAL.md) documents frame history,
 resource lifetimes, supported geometry, diagnostics, GPU timings and validation.
 Existing worlds leave both effects disabled.
+
+The [native render tests](scripts/native-tests.cmake) are optional and require a desktop, GPU and Vulkan SDK.
+After generating CMake with `premake5 cmake`, run the world suites, driver isolation checks and voxel scroll tests
+together.
+
+```sh
+cmake --preset debug -DPREHISTORIC_DESKTOP_TESTS=ON
+ctest --test-dir build/debug -L desktop --output-on-failure
+```
+
+The scripts build the two smoke executables on demand. The CPU-only `tests` preset stays independent.
+Reconfigure with `-DPREHISTORIC_DESKTOP_TESTS=OFF` to return to the default.
 
 ## Volumetric lighting test
 
@@ -654,6 +669,15 @@ Both backends support up to six nested dense volumes. Each distant grid has
 retains four levels over widths 256, 512, 1024 and 2048. The editor selects
 Interior and the FPS game selects Compact. The game still requires enabling GI.
 Actual grid size depends on the device budget and descriptor limits.
+
+The [snapshot layout](PrehistoricEngine/src/engine/prehistoric/common/rendering/VoxelCascades.h) keeps its
+208-byte header and 32-bit word offsets. One 1024³ cascade would need 22,088,403,436 bytes, beyond the
+addressable range. The renderer computes sizes in 64 bits before narrowing any offsets, guarding against
+[integer wraparound](https://llvm.org/pubs/2012-06-08-ICSE-UnderstandingIntegerOverflow.html).
+It checks the packed buffer, working
+storage, [Vulkan storage range](https://docs.vulkan.org/spec/latest/chapters/limits.html)
+and OpenGL transfer sizes. It selects the largest supported grid up to the requested size. If even 64³
+cannot fit, it logs that voxel GI is unavailable and disables voxel GI, voxel shadows and the debug view.
 
 Each centre snaps independently to its own voxel size. Rotation and movement
 within a level's snapped cell reuse its geometry. Static mesh scrolling retains
@@ -766,8 +790,7 @@ Set `framework.api.active` to `OpenGL` in the application's
 `res/config/settings.json`. The voxel path requires OpenGL 4.5 or later.
 In the sample launcher, set `PREHISTORIC_WORLD=res/world/sponza_volumetric.json`
 and run from `Prehistoric/`. Press **V** to display occupied voxels, **G** to toggle
-voxel GI, and **B** to cycle through the available grids from
-64³ to 1024³.
+voxel GI, and **B** to cycle through supported grids starting at 64³.
 The debug view takes precedence while both modes are enabled.
 
 For an emissive GI comparison, launch
@@ -801,8 +824,9 @@ propagation traces the preceding bounce and adds its output to the volume
 sampled by the fullscreen pass. Voxel size is the volume width divided by grid
 resolution. The default 400-unit cube covers the Sponza test world; scenes starting
 outside it reposition the cube, and the terrain demo uses 800 units. Camera following
-is enabled by default; use a fixed volume for controlled comparisons. The 512³ and 1024³ options depend on available
-GPU memory and the selected bounce depth. Switching to a more expensive mode
+is enabled by default. Use a fixed volume for controlled comparisons. The 512³ option depends on the
+storage block limit, GPU memory and selected bounce depth. The 1024³ option is unavailable with the current layout.
+Switching to a more expensive mode
 can select a smaller grid that fits the memory budget. Use a tighter volume for smaller scenes. Voxel
 settings are local to the renderer session. The menu also exposes the existing
 wireframe and bloom toggles.

@@ -157,6 +157,22 @@ namespace Prehistoric {
             ResetTemporalHistory();
     }
 
+    void GLRenderer::PrepareVoxelGrid() {
+        auto &settings = voxelPass->GetSettings();
+        if (!settings.debugView && !settings.globalIllumination && !settings.voxelSunShadows) return;
+        const int requested = std::clamp(settings.resolutionIndex, 0, int(std::size(VoxelResolutions)) - 1);
+        const int index = SelectVoxelResolutionIndex(VoxelResolutions[requested], [this](int size) {
+            return voxelPass->SupportsVoxelResolution(size);
+        });
+        if (index < 0) {
+            settings.resolutionIndex = 0;
+            DisableVoxelGrid(settings.debugView, settings.globalIllumination, settings.voxelSunShadows);
+            return;
+        }
+        settings.resolutionIndex = index;
+        UpdateVoxelFollow(VoxelResolutions[index]);
+    }
+
     void GLRenderer::RenderScene() {
         const auto &voxelSettings = voxelPass->GetSettings();
         voxelPass->Render();

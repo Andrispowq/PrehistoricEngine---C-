@@ -1,5 +1,6 @@
 #include "Includes.hpp"
 #include "VKRenderpass.h"
+#include "platform/vulkan/rendering/VKVoxelTextures.h"
 #include "../VKTemporalPass.h"
 #include "../VKVoxelView.h"
 #include "platform/vulkan/rendering/VKRenderer.h"
@@ -980,15 +981,12 @@ namespace Prehistoric {
                 if (!(work & (1u << i))) continue;
                 auto &pass = i ? *farVoxels[i - 1] : *voxelPass;
                 const auto &grid = cascadeSnapshot.grids[i];
-                const uint32_t n = grid[0], count = n * n * n, pyramid = VoxelPyramid(n);
-                const uint32_t radiance = (pyramid + 2 * count + 1) & ~1u;
+                const auto pyramid = VoxelPyramid(grid[0]);
+                const auto lightBytes = renderer.voxelDirectional ? VoxelFilterBytes(grid[0]) : 8 * pyramid;
                 barrier(VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
                 VkBufferCopy regions[] = {
-                    {0, VkDeviceSize(grid[1]) * 4, VkDeviceSize(pyramid) * 4},
-                    {
-                        VkDeviceSize(radiance) * 4, VkDeviceSize(grid[2]) * 4,
-                        VkDeviceSize(2 * pyramid + (renderer.voxelDirectional ? 12 * (pyramid - count) : 0)) * 4
-                    }
+                    {0, VkDeviceSize(grid[1]) * 4, pyramid * 4},
+                    {VoxelRadianceOffset(grid[0]), VkDeviceSize(grid[2]) * 4, lightBytes}
                 };
                 const bool occupancy = geometry && (changed & (1u << i));
                 renderer.voxelPublishedBytes += (occupancy ? regions[0].size : 0) + (light ? regions[1].size : 0);
@@ -1125,12 +1123,11 @@ namespace Prehistoric {
             const auto pass = editorOutput ? editorPass : presentPass;
             const auto center = renderer.voxelCenter;
             const float width = renderer.voxelExtent;
-            const unsigned selected = unsigned(std::clamp(renderer.voxelDebugCascade, 0,
-                                                          int(renderer.voxelCascadeCount) - 1));
             VoxelCascadeSnapshot snapshot;
             const auto eye = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : center;
             MakeVoxelCascades(snapshot, renderer.voxelResolution, renderer.voxelCascadeCount,
                               {eye.x, eye.y, eye.z}, width, false);
+            const int selected = std::clamp(renderer.voxelDebugCascade, 0, int(snapshot.meta[0]) - 1);
             if (selected) {
                 const auto &b = snapshot.bounds[selected];
                 renderer.voxelCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);

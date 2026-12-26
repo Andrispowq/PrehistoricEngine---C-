@@ -130,7 +130,7 @@ newaction {
         emit('add_dependencies(FPSGame EngineResources)')
         emit('add_dependencies(Prehistoric EngineResources)')
         emit('add_dependencies(PrehistoricEditor EngineResources)')
-        emit('include(scripts/fps-smoke.cmake)')
+        emit('include(scripts/native-tests.cmake)')
         emit('include(scripts/vulkan-compute-smoke.cmake)')
         emit('message(STATUS "Generated build graph; see docs/MACOS_PORT.md for platform support")')
         out:close()

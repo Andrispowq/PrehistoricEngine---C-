@@ -504,8 +504,9 @@ namespace Prehistoric {
         return lightSpace;
     }
 
-    bool GLVoxelRendererPass::CanUseResolution(int index) const {
-        if (!IsSupported() || index < 0 || index >= static_cast<int>(std::size(Resolutions))) return false;
+    bool GLVoxelRendererPass::SupportsVoxelResolution(int edge) const {
+        const auto snapshotBytes = VoxelSnapshotBytes(edge, renderer->voxelCascadeCount);
+        if (!IsSupported() || !VoxelOffsetsFit(snapshotBytes)) return false;
         constexpr uint64_t MiB = 1024 * 1024;
         if (!voxelBudget) {
             glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &maxVolumeSize);
@@ -521,10 +522,9 @@ namespace Prehistoric {
             voxelBudget = freeKiB > 0 ? static_cast<uint64_t>(freeKiB) * 1024 * 3 / 4 : 768 * MiB;
         }
 
-        const uint64_t size = Resolutions[index];
-        if (size > static_cast<uint64_t>(maxVolumeSize)) return false;
-        const uint64_t cells = size * size * size;
-        const uint64_t mipCells = cells * 8 / 7;
+        if (edge > maxVolumeSize) return false;
+        const auto cells = VoxelCells(edge);
+        const uint64_t mipCells = VoxelPyramid(edge);
         uint64_t bytes = 4 * mipCells + 12 * cells; // Colour/occlusion hierarchy.
         if (settings.globalIllumination) {
             bytes += 8 * mipCells;
@@ -532,15 +532,16 @@ namespace Prehistoric {
             if (settings.traceDepth > 2) bytes += 8 * mipCells;
             if (settings.directionalMips) bytes += 6 * 8 * (mipCells - cells);
         }
-        VoxelCascadeSnapshot snapshot;
-        const auto snapshotBytes = MakeVoxelCascades(snapshot, unsigned(size), renderer->voxelCascadeCount,
-                                                     {0, 0, 0}, settings.extent, settings.directionalMips);
         // Conservatively budget each far grid with all bounce and directional chains.
-        bytes += snapshotBytes + (snapshot.meta[0] - 1) * 64ull * 64 * 64 * 64;
-        if (renderer->voxelHardwareFilter) bytes += (snapshot.meta[0] - 1) * VoxelFilterBytes(64);
+        const auto far = VoxelCascadeCount(renderer->voxelCascadeCount) - 1;
+        bytes += far * 64ull * 64 * 64 * 64;
+        if (renderer->voxelHardwareFilter) bytes += far * VoxelFilterBytes(64);
         GLint64 maxBlock = 0;
         glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &maxBlock);
-        return snapshotBytes <= size_t(maxBlock) && bytes <= voxelBudget;
+        if (maxBlock <= 0) return false;
+        const VoxelLimits limits{std::min(uint64_t(maxBlock), uint64_t(PTRDIFF_MAX)), voxelBudget, INT32_MAX};
+        // glGetTextureImage takes a signed GLsizei, including for PBO transfers.
+        return limits.Fits(snapshotBytes, bytes, cells * (settings.globalIllumination ? 8 : 4));
     }
 
     void GLVoxelRendererPass::BindOccluders(const GLShader &shader, uint32_t textureUnit) const {
@@ -571,14 +572,8 @@ namespace Prehistoric {
             || !Initialise())
             return;
 
-        settings.resolutionIndex = std::clamp(settings.resolutionIndex, 0,
-                                              static_cast<int>(std::size(Resolutions)) - 1);
-        bool fits = CanUseResolution(settings.resolutionIndex);
-        while (!fits && settings.resolutionIndex > 0)
-            fits = CanUseResolution(--settings.resolutionIndex);
         SetResolution(Resolutions[settings.resolutionIndex]);
         ScopedGpuTimer updateTimer(cache->Timer(GpuStage::CascadeUpdate), true);
-        renderer->UpdateVoxelFollow(unsigned(resolution));
 
         VoxelCascadeSnapshot snapshot;
         const auto center = renderer->voxelFollowCamera ? renderer->getCamera()->getPosition() : settings.center;
@@ -644,7 +639,7 @@ namespace Prehistoric {
         updateTimer.Stop();
         ScopedGpuTimer uploadTimer(cache->Timer(GpuStage::FilterUpload));
         const unsigned layers = snapshot.meta[0] - 1;
-        const bool filter = gi && renderer->voxelHardwareFilter && fits && maxVolumeSize >= int(layers * 6 * 32);
+        const bool filter = gi && renderer->voxelHardwareFilter && maxVolumeSize >= int(layers * 6 * 32);
         UpdateFilter(filter ? layers : 0, work);
         renderer->voxelCascadeBytes = bytes + farLayers * VoxelFilterBytes(64);
         for (unsigned index = 0; index < snapshot.meta[0]; ++index)
@@ -683,21 +678,21 @@ namespace Prehistoric {
         for (unsigned c = 0; c < snapshot.meta[0]; ++c) {
             auto &pass = c ? *farCascades[c - 1] : *this;
             const auto &grid = snapshot.grids[c];
-            auto copy = [&](GLuint texture, unsigned word, bool integer, unsigned width) {
+            auto copy = [&](GLuint texture, uint64_t word, bool integer, unsigned width) {
                 for (unsigned level = 0; width; ++level, width >>= 1) {
                     const size_t size = size_t(width) * width * width * (integer ? 4 : 8);
                     renderer->voxelPublishedBytes += size;
                     glGetTextureImage(texture, level, integer ? GL_RED_INTEGER : GL_RGBA,
                                       integer ? GL_UNSIGNED_INT : GL_HALF_FLOAT, GLsizei(size),
                                       reinterpret_cast<void *>(size_t(word) * 4));
-                    word += unsigned(size / 4);
+                    word += size / 4;
                 }
             };
             if (geometry & (1u << c)) copy(pass.debugVolume, grid[1], true, grid[0]);
             if ((lighting & (1u << c)) && pass.radianceVolume) {
                 copy(bounceSource ? pass.bounceVolumes[0] : pass.radianceVolume, grid[2], false, grid[0]);
                 if (settings.directionalMips) {
-                    const unsigned chain = VoxelPyramid(grid[0]) - grid[0] * grid[0] * grid[0];
+                    const auto chain = VoxelPyramid(grid[0] / 2);
                     for (unsigned face = 0; face < 6; ++face)
                         copy(pass.cache->directionalVolumes[face], grid[3] + 2 * face * chain, false, grid[0] / 2);
                 }
@@ -967,7 +962,7 @@ namespace Prehistoric {
             const Camera *camera = renderer->getCamera();
             compositeShader->SetUniform("inverseViewProjection",
                                         (camera->getProjectionMatrix() * camera->getViewMatrix()).Invert());
-            const int selected = std::clamp(renderer->voxelDebugCascade, 0, int(renderer->voxelCascadeCount) - 1);
+            const int selected = std::clamp(renderer->voxelDebugCascade, 0, int(schedule.published.meta[0]) - 1);
             const auto &pass = selected ? *farCascades[selected - 1] : *this;
             compositeShader->SetUniform("volumeMin", pass.settings.center - Vector3f(pass.settings.extent / 2));
             compositeShader->SetUniformf("volumeExtent", pass.settings.extent);

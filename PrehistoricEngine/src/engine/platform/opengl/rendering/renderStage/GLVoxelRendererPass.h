@@ -21,7 +21,7 @@ namespace Prehistoric {
             bool directionalMips = false;
         };
 
-        static constexpr int Resolutions[] = {64, 128, 256, 512, 1024};
+        static constexpr auto &Resolutions = VoxelResolutions;
         static constexpr int MaxTraceDepth = 5;
 
         enum class GpuStage { Occluders, Injection, Propagation, RadianceMips, Trace, Composite,
@@ -48,7 +48,7 @@ namespace Prehistoric {
         bool IsReady() const { return ready; }
         Settings &GetSettings() { return settings; }
 
-        bool CanUseResolution(int index) const;
+        bool SupportsVoxelResolution(int size) const;
 
         bool HasOccluders() const { return usesOccluders; }
         GLuint GetOccluderTexture() const { return debugVolume; }

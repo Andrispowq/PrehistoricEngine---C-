@@ -18,12 +18,13 @@ namespace Prehistoric {
         }
     }
 
-    size_t VKVoxelView::GridBytes(unsigned resolution, bool lighting) {
-        const size_t count = size_t(resolution) * resolution * resolution;
-        const size_t pyramid = (8 * count - 1) / 7;
-        // Occupancy pyramid, surface and emission, isotropic and six directional
-        // half-float radiance chains, plus accumulation and next-bounce grids.
-        return sizeof(uint32_t) * ((lighting ? 15 * pyramid - 6 * count + 1 : count) + count);
+    uint64_t VKVoxelView::GridBytes(unsigned resolution, bool lighting) {
+        const auto pyramid = VoxelPyramid(resolution);
+        if (!pyramid) return 0;
+        const auto count = VoxelCells(resolution);
+        // The extra base level is the separate scroll scratch buffer.
+        const auto words = lighting ? 15 * pyramid - 6 * count + 1 : count;
+        return sizeof(uint32_t) * (words + count);
     }
 
     void VKVoxelView::Mark(VkCommandBuffer cmd, Timing stage, bool end) {
@@ -59,6 +60,10 @@ namespace Prehistoric {
         try {
             VkPhysicalDeviceProperties properties;
             vkGetPhysicalDeviceProperties(gpu->getPhysicalDevice(), &properties);
+            const auto bytes = GridBytes(resolution, lighting);
+            if (!VoxelOffsetsFit(bytes) || bytes > properties.limits.maxStorageBufferRange) {
+                throw std::runtime_error("Voxel grid exceeds Vulkan storage limits");
+            }
             uint32_t families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(gpu->getPhysicalDevice(), &families, nullptr);
             std::vector<VkQueueFamilyProperties> queues(families);
@@ -73,7 +78,7 @@ namespace Prehistoric {
                 CheckVoxel(vkCreateQueryPool(device, &create, nullptr, &timers));
             }
             cells = std::make_unique<VKBuffer>(
-                gpu, GridBytes(resolution, lighting) - size_t(resolution) * resolution * resolution * 4,
+                gpu, bytes - VoxelCells(resolution) * sizeof(uint32_t),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -430,7 +435,7 @@ namespace Prehistoric {
 
     void VKVoxelView::ScrollGeometry(VkCommandBuffer cmd, const VoxelScroll &scroll) {
         const uint32_t count = resolution * resolution * resolution;
-        const uint32_t pyramid = (8 * count - 1) / 7;
+        const auto pyramid = uint32_t(VoxelPyramid(resolution));
         const uint32_t offsets[] = {0, pyramid, pyramid + count};
         auto barrier = [&](VkPipelineStageFlags source, VkPipelineStageFlags destination,
                            VkAccessFlags writes, VkAccessFlags reads) {

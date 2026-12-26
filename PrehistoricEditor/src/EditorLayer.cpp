@@ -492,7 +492,7 @@ void EditorLayer::DrawVoxelSettings(Prehistoric::Renderer &renderer) {
         if (ImGui::BeginCombo("Voxel Resolution (B)", label(resolution).c_str())) {
             for (int i = 0; i < static_cast<int>(std::size(VoxelPass::Resolutions)); ++i) {
                 const int size = VoxelPass::Resolutions[i];
-                const bool available = vk ? vk->SupportsVoxelResolution(size) : pass->CanUseResolution(i);
+                const bool available = vk ? vk->SupportsVoxelResolution(size) : pass->SupportsVoxelResolution(size);
                 if (ImGui::Selectable(label(size).c_str(), size == resolution,
                                       available ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
                     resolution = size;

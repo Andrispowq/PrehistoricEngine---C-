@@ -6,9 +6,9 @@
 #include <chrono>
 #include <cstdio>
 
-class TemporalRenderDriver : public Prehistoric::Layer {
+class TemporalBenchmarkDriver : public Prehistoric::Layer {
 public:
-    explicit TemporalRenderDriver(Prehistoric::Scene *) {
+    explicit TemporalBenchmarkDriver(Prehistoric::Scene *) {
         if (const char *value = std::getenv("PREHISTORIC_BENCHMARK_WARMUP")) warmup = unsigned(std::atoi(value));
         if (const char *value = std::getenv("PREHISTORIC_BENCHMARK_FRAMES")) measured = unsigned(std::atoi(value));
         moving = std::getenv("PREHISTORIC_BENCHMARK_MOVING") != nullptr;

@@ -235,6 +235,10 @@ namespace Prehistoric {
 
         virtual void UpdateEnvironmentLighting() = 0;
 
+        virtual void PrepareVoxelGrid() = 0;
+
+        void DisableVoxelGrid(bool &view, bool &illumination, bool &shadows);
+
         virtual void RenderScene() = 0;
 
         virtual void RenderHDR() = 0;

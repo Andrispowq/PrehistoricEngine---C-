@@ -39,3 +39,8 @@ if (WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     add_math_tests(MathTestsSIMD)
     target_compile_definitions(MathTestsSIMD PRIVATE PR_FAST_MATH)
 endif ()
+
+add_executable(VoxelScrollMath voxel_scroll_math.cpp)
+target_include_directories(VoxelScrollMath PRIVATE "${PROJECT_SOURCE_DIR}")
+add_test(NAME VoxelScrollMath COMMAND VoxelScrollMath)
+set_tests_properties(VoxelScrollMath PROPERTIES LABELS contract)

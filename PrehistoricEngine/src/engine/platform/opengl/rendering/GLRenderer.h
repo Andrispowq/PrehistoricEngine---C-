@@ -105,6 +105,8 @@ namespace Prehistoric {
     private:
         void UpdateEnvironmentLighting() override;
 
+        void PrepareVoxelGrid() override;
+
         void RenderScene() override;
 
         void RenderHDR() override;
