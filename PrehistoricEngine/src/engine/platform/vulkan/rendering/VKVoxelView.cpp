@@ -461,12 +461,58 @@ namespace Prehistoric {
                 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
 
-    void VKVoxelView::Prepare(VkCommandBuffer cmd, VKRenderer &renderer, bool deferBounces, bool globalInjection) {
-        lightingChanged = false;
-        const auto width = renderer.voxelExtent;
-        const auto min = renderer.voxelCenter - Vector3f(width * 0.5f);
-        const Vec4 grid{min.x, min.y, min.z, width};
-        if (!deferBounces) StartTimings(cmd, renderer);
+    // The occupancy, injection and propagation kernels share one push constant layout.
+    struct VKVoxelView::LightingDispatch {
+        // Stage numbers match vulkan/voxel/lighting.comp.
+        enum Stage { BuildOccluders, Inject, BuildRadianceMips, Bounce, UseNextBounce, UseAccumulated };
+
+        VkCommandBuffer cmd;
+        VkPipelineLayout layout;
+        VkPipelineStageFlags destination;
+
+        struct Parameters {
+            Vec4 direction{}, radiance{};
+            int resolution, stage, level, flags;
+            float light[16]{};
+            VoxelBounds bounds;
+        } params;
+
+        static_assert(sizeof(Parameters) == 128);
+
+        LightingDispatch(VkCommandBuffer cmd, const VKVoxelView &view, const VoxelBounds &bounds,
+                         VkPipelineStageFlags destination = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+            : cmd(cmd), layout(view.lightLayout), destination(destination) {
+            params.resolution = int(view.resolution);
+            params.bounds = bounds;
+            params.flags = int(view.previousDirectional);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, view.lightPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &view.lightInputs, 0, nullptr);
+        }
+
+        void Run(Stage stage, int level = 0) {
+            params.stage = stage;
+            params.level = level;
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
+            const unsigned groups = ((params.resolution >> level) + 3) / 4;
+            vkCmdDispatch(cmd, groups, groups, groups);
+            VkMemoryBarrier barrier{
+                VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
+            };
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, destination, 0, 1,
+                                 &barrier, 0, nullptr, 0, nullptr);
+        }
+
+        void Pyramid(Stage stage) {
+            for (int level = 1; (params.resolution >> level) > 0; ++level) {
+                Run(stage, level);
+            }
+        }
+    };
+
+    bool VKVoxelView::Prepare(VkCommandBuffer cmd, VKRenderer &renderer, const VoxelBounds &grid,
+                              VoxelGeometryUpdate &update) {
         auto draws = Collect(renderer, grid);
         auto terrains = CollectTerrainVoxels(renderer, grid, resolution, lighting);
         const bool sameGeometry = pool && previous == draws && previousTerrains == terrains;
@@ -476,18 +522,13 @@ namespace Prehistoric {
         if (geometryChanged) {
             Mark(cmd, Geometry, false);
             Bake(cmd, draws, terrains, scroll);
-            renderer.voxelUpdate.mode = scroll.incremental
-                                            ? Renderer::VoxelUpdate::Scrolled
-                                            : Renderer::VoxelUpdate::Rebuilt;
-            renderer.voxelUpdate.dirtyCells = scroll.incremental
-                                                  ? scroll.dirtyCells
-                                                  : uint64_t(resolution) * resolution * resolution;
+            update.Record(scroll, resolution);
             previousGrid = grid;
             Mark(cmd, Geometry, true);
             previous = std::move(draws);
             previousTerrains = std::move(terrains);
         }
-        if (!lighting) return;
+        if (!lighting) return geometryChanged;
         const auto &options = renderer.GetVoxelSettings();
         const auto &sun = renderer.GetShadows().GetUniforms();
         Vec4 direction{}, radiance{};
@@ -499,37 +540,39 @@ namespace Prehistoric {
             for (const auto &[pipeline, batches]: renderer.getModelsTransparency()) {
                 auto *graphics = static_cast<VKGraphicsPipeline *>(pipeline);
                 if (graphics->getTopology() != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
-                    graphics->getVertexBuffer()->getType() != VertexBufferType::MESH)
+                    graphics->getVertexBuffer()->getType() != VertexBufferType::MESH) {
                     continue;
+                }
                 auto mesh = static_cast<VKMeshVertexBuffer *>(graphics->getVertexBuffer())->GetVertexBuffer();
-                for (const auto &[material, objects]: batches)
+                for (const auto &[material, objects]: batches) {
                     for (auto *object: objects) {
                         auto matrix = object->getParent()->getWorldTransform().getTransformationMatrix();
                         auto &entry = casters.emplace_back();
                         entry.first = mesh;
                         std::copy_n(matrix.m, 16, entry.second.begin());
                     }
+                }
             }
         }
         const auto sky = renderer.getEnvironmentLighting()->getEnvironment();
-        int depth = options.globalIllumination ? options.traceDepth : 0;
-        if (!geometryChanged && sky.imageView == previousEnvironment && depth == previousBounces && casters ==
-            previousCasters &&
-            options.voxelSunShadows == previousVoxelShadows && direction == previousDirection &&
-            radiance == previousSun && options.directionalMips == previousDirectional)
-            return;
-        lightingChanged = true;
+        const int depth = options.globalIllumination ? options.traceDepth : 0;
+        if (!geometryChanged && sky.imageView == previousEnvironment && depth == previousBounces &&
+            casters == previousCasters && options.voxelSunShadows == previousVoxelShadows &&
+            direction == previousDirection && radiance == previousSun && options.directionalMips ==
+            previousDirectional) {
+            return false;
+        }
         previousEnvironment = sky.imageView;
         previousDirection = direction;
         previousSun = radiance;
         previousBounces = depth;
         previousCasters = std::move(casters);
         previousVoxelShadows = options.voxelSunShadows;
+        previousDirectional = options.directionalMips;
         Mark(cmd, Injection, false);
-        const auto light = renderer.GetShadows().RecordVoxelShadow(renderer, cmd, renderer.voxelCenter, width,
-                                                                   depth > 0 && sunActive && !options.voxelSunShadows);
-        const auto lightFromCell =
-                light * Matrix4f::Translation(min) * Matrix4f::Scaling(Vector3f(width / float(resolution)));
+        // Allocate the shared shadow target before writing descriptors. Each grid
+        // draws its own shadow immediately before injection, after publication.
+        renderer.GetShadows().RecordVoxelShadow(renderer, cmd, {}, grid[3], false);
         auto shadow = renderer.GetShadows().VoxelDepth();
         VkWriteDescriptorSet shadowWrite{
             VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, lightInputs, 1, 0, 1,
@@ -540,12 +583,8 @@ namespace Prehistoric {
         inputs[1].pImageInfo = &sky;
         inputs[2].dstSet = viewInputs;
         inputs[2].pImageInfo = &sky;
-        if (!globalInjection) vkUpdateDescriptorSets(device, std::size(inputs), inputs, 0, nullptr);
-        previousDirectional = options.directionalMips;
-        if (cascadeSource &&boundCascadeSource 
-        !=
-        cascadeSource
-        )
+        vkUpdateDescriptorSets(device, std::size(inputs), inputs, 0, nullptr);
+        if (cascadeSource &&boundCascadeSource != cascadeSource)
         {
             boundCascadeSource = cascadeSource;
             VkDescriptorBufferInfo snapshot{cascadeSource, 0, cascadeSourceBytes};
@@ -555,87 +594,37 @@ namespace Prehistoric {
             };
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightPipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightLayout, 0, 1, &lightInputs, 0, nullptr);
-        auto dispatch = [&](int stage, int level, bool skyBounce = false) {
-            struct {
-                Vec4 direction, radiance;
-                int settings[4];
-                float light[16];
-                Vec4 bounds;
-            } params{
-                direction,
-                radiance,
-                {
-                    int(resolution), stage, level,
-                    int(previousDirectional) | (int(previousVoxelShadows) << 1) | (int(skyBounce) << 2) | (
-                        int(!previousTerrains.empty()) << 3) | (globalInjection ? 32 : 0)
-                }
-            };
-            params.bounds = grid;
-            std::copy_n(lightFromCell.m, 16, params.light);
-            vkCmdPushConstants(cmd, lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
-            uint32_t groups = ((resolution >> level) + 3) / 4;
-            vkCmdDispatch(cmd, groups, groups, groups);
-            VkMemoryBarrier barrier{
-                VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT,
-                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
-            };
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1,
-                                 &barrier, 0, nullptr, 0, nullptr);
-        };
-        auto pyramid = [&](int stage) {
-            for (int level = 1; (resolution >> level) > 0; ++level)
-                dispatch(stage, level);
-        };
-        if (geometryChanged) pyramid(0);
-        if (!depth || (deferBounces && !globalInjection)) {
-            Mark(cmd, Injection, true);
-            return;
-        }
-        dispatch(1, 0); // Direct radiance and accumulation base.
+        if (geometryChanged) LightingDispatch(cmd, *this, grid).Pyramid(LightingDispatch::BuildOccluders);
         Mark(cmd, Injection, true);
-        Mark(cmd, Bounces, false);
-        for (int bounce = 1; !deferBounces && bounce < previousBounces; ++bounce) {
-            pyramid(2);
-            dispatch(3, 0, bounce == 1);
-            dispatch(bounce + 1 == previousBounces ? 5 : 4, 0);
-        }
-        Mark(cmd, Bounces, true);
+        return true;
+    }
+
+    void VKVoxelView::Inject(VkCommandBuffer cmd, VKRenderer &renderer, const VoxelBounds &grid) {
+        Mark(cmd, Injection, false);
+        const float width = grid[3];
+        const Vector3f min(grid[0], grid[1], grid[2]);
+        const bool sunActive = previousSun[0] > 0 || previousSun[1] > 0 || previousSun[2] > 0;
+        const auto light = renderer.GetShadows().RecordVoxelShadow(renderer, cmd, min + Vector3f(width * 0.5f),
+                                                                   width, sunActive && !previousVoxelShadows);
+        const auto lightFromCell = light * Matrix4f::Translation(min) * Matrix4f::Scaling(Vector3f(width / resolution));
+        LightingDispatch dispatch(cmd, *this, grid);
+        dispatch.params.direction = previousDirection;
+        dispatch.params.radiance = previousSun;
+        dispatch.params.flags |= (int(previousVoxelShadows) << 1) | (int(!previousTerrains.empty()) << 3) | 32;
+        std::copy_n(lightFromCell.m, 16, dispatch.params.light);
+        dispatch.Run(LightingDispatch::Inject);
+        Mark(cmd, Injection, true);
         Mark(cmd, Mips, false);
-        pyramid(2);
+        dispatch.Pyramid(LightingDispatch::BuildRadianceMips);
         Mark(cmd, Mips, true);
     }
 
     void VKVoxelView::CascadeBounce(VkCommandBuffer cmd, int bounce, bool last) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightPipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightLayout, 0, 1, &lightInputs, 0, nullptr);
-        struct Parameters {
-            Vec4 direction{}, radiance{};
-            int settings[4]{};
-            float light[16]{};
-            Vec4 bounds;
-        } params;
-        params.bounds = previousGrid;
-        auto dispatch = [&](int stage, int level) {
-            params.settings[0] = int(resolution);
-            params.settings[1] = stage;
-            params.settings[2] = level;
-            params.settings[3] = int(previousDirectional) | (int(bounce == 1) << 2) | 16;
-            vkCmdPushConstants(cmd, lightLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
-            unsigned groups = ((resolution >> level) + 3) / 4;
-            vkCmdDispatch(cmd, groups, groups, groups);
-            VkMemoryBarrier barrier{
-                VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT,
-                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT
-            };
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
-        };
-        dispatch(3, 0);
-        dispatch(last ? 5 : 4, 0);
-        for (int level = 1; (resolution >> level) > 0; ++level) dispatch(2, level);
+        LightingDispatch dispatch(cmd, *this, previousGrid, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        dispatch.params.flags |= (int(bounce == 1) << 2) | 16;
+        dispatch.Run(LightingDispatch::Bounce);
+        dispatch.Run(last ? LightingDispatch::UseAccumulated : LightingDispatch::UseNextBounce);
+        dispatch.Pyramid(LightingDispatch::BuildRadianceMips);
     }
 
     bool VKVoxelView::FilterCascades(VkCommandBuffer cmd, bool enable, unsigned work, unsigned count,
@@ -669,11 +658,9 @@ namespace Prehistoric {
     }
 
     void VKVoxelView::Render(VkCommandBuffer cmd, VKRenderer &renderer, VkRenderPass pass, VkFramebuffer frame,
-                             VkExtent2D extent) {
-        const auto width = renderer.voxelExtent;
-        const auto min = renderer.voxelCenter - Vector3f(width * 0.5f);
-        const Vec4 grid{min.x, min.y, min.z, width};
-        Prepare(cmd, renderer);
+                             VkExtent2D extent, const VoxelBounds &grid) {
+        StartTimings(cmd, renderer);
+        Prepare(cmd, renderer, grid, renderer.voxelUpdate);
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         begin.renderPass = pass;
         begin.framebuffer = frame;

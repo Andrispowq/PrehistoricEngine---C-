@@ -6,13 +6,21 @@
 
 namespace Prehistoric {
     inline constexpr unsigned MaxVoxelCascades = 6;
+    using VoxelBounds = std::array<float, 4>; // Minimum corner and width in world units.
+
     // GPU snapshot, mirrored by shared/voxel/cascades.glsl.
     struct VoxelCascadeSnapshot {
         std::array<uint32_t, 4> meta{};
-        std::array<std::array<float, 4>, MaxVoxelCascades> bounds{};
+        std::array<VoxelBounds, MaxVoxelCascades> bounds{};
         std::array<std::array<uint32_t, 4>, MaxVoxelCascades> grids{};
     };
     static_assert(sizeof(VoxelCascadeSnapshot) == 208);
+
+    struct VoxelPublication {
+        unsigned geometry;
+        unsigned lighting;
+        bool intermediate = false; // Publish the bounce source instead of the accumulated result.
+    };
 
     // Keep the published bounds of deferred grids. Moving just their metadata
     // would shift the old radiance through the world before the next refresh.
@@ -23,35 +31,39 @@ namespace Prehistoric {
         int depth = -1;
         bool warm = false, reset = true;
 
-        void Begin(VoxelCascadeSnapshot& next, bool incremental, uint64_t scene, int passes) {
+        void Begin(VoxelCascadeSnapshot &next, bool incremental, uint64_t scene, int passes) {
             next.meta[2] = incremental ? 1u : 0u;
             const auto count = next.meta[0];
-            const unsigned all = (1u << count) - 1;
             const bool compatible = generation == scene && depth == passes && published.meta == next.meta &&
-                   published.grids[0] == next.grids[0] && published.bounds[0][3] == next.bounds[0][3];
+                                    published.grids[0] == next.grids[0] && published.bounds[0][3] == next.bounds[0][3];
             reset = !compatible;
             warm = incremental && compatible;
-            for (int axis = 0; axis < 3; ++axis)
-                if (std::abs(next.bounds[0][axis] - published.bounds[0][axis]) >= next.bounds[0][3] * .5f)
+            for (int axis = 0; axis < 3; ++axis) {
+                if (std::abs(next.bounds[0][axis] - published.bounds[0][axis]) >= next.bounds[0][3] * .5f) {
                     warm = false;
+                }
+            }
             depth = passes;
             generation = scene;
-            selected = all;
+            selected = (1u << count) - 1;
             if (warm && count > 1) {
                 selected = 1u | (2u << (cursor++ % (count - 1)));
-                for (unsigned i = 1; i < count; ++i)
+                for (unsigned i = 1; i < count; ++i) {
                     if (!Active(i)) next.bounds[i] = published.bounds[i];
+                }
             }
             if (!warm) pending = 0;
             published = next;
         }
-        bool Active(unsigned i) const { return (selected & (1u << i)) != 0; }
+
+        bool Active(unsigned i) const {
+            return (selected & (1u << i)) != 0;
+        }
 
         unsigned Work(unsigned changed) {
             const unsigned all = (1u << published.meta[0]) - 1;
             if (!warm) return changed ? all : 0;
-            // Each modified level can illuminate its neighbours. Give every
-            // level a chance to pick up that change, even after motion stops.
+            // Each modified level can illuminate its neighbours, even after motion stops.
             if (depth <= 1) return changed;
             if (changed) {
                 pending = all;
@@ -60,6 +72,42 @@ namespace Prehistoric {
             // Settle deferred neighbours first, then refresh near lighting once.
             const auto work = pending & ~1u ? pending & selected & ~1u : pending;
             pending &= ~work;
+            return work;
+        }
+
+        // All levels in a round read the same snapshot. Backends own GPU commands,
+        // synchronization and the timer enclosing propagation and its copies.
+        template<typename Prepare, typename Inject, typename Bounce, typename Publish, typename Measure>
+        unsigned Execute(Prepare prepare, Inject inject, Bounce bounce, Publish publish, Measure measure) {
+            const auto &bounds = published.bounds;
+            const auto count = published.meta[0];
+            unsigned changed = reset ? selected : 0;
+            for (unsigned i = 0; i < count; ++i) {
+                if (Active(i) && prepare(i, bounds[i])) changed |= 1u << i;
+            }
+
+            const unsigned work = Work(changed);
+            if (!work) return 0;
+            if (!warm) publish(VoxelPublication{changed, 0});
+            if (!depth) return work;
+            for (unsigned i = 0; i < count; ++i) {
+                if (work & (1u << i)) inject(i, bounds[i]);
+            }
+
+            // Warm propagation must finish reading last frame's bounds and light
+            // before publishing any part of the new snapshot.
+            const bool feedback = warm && depth > 1;
+            if (!feedback) publish(VoxelPublication{warm ? changed : 0, work});
+            measure([&] {
+                const int rounds = feedback ? 2 : depth;
+                for (int round = 1; round < rounds; ++round) {
+                    const bool last = round + 1 == rounds;
+                    for (unsigned i = 0; i < count; ++i) {
+                        if (work & (1u << i)) bounce(i, round, last);
+                    }
+                    publish(VoxelPublication{feedback ? changed : 0, work, !last});
+                }
+            });
             return work;
         }
     };

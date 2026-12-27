@@ -44,7 +44,11 @@ namespace Prehistoric {
 
         bool HasOccluders() const { return usesOccluders; }
         GLuint GetOccluderTexture() const { return debugVolume; }
-        GLVoxelRendererPass *GetCascade(unsigned index) { return index ? farCascades.at(index - 1).get() : this; }
+
+        GLVoxelRendererPass *GetCascade(unsigned index) {
+            return index ? farCascades.at(index - 1).get() : this;
+        }
+
         GLuint GetSurfaceTexture() const { return bounceSurfaces; }
         GLuint GetEmissionTexture() const { return emissionVolume; }
         GLuint GetRadianceTexture() const { return radianceVolume; }
@@ -64,9 +68,7 @@ namespace Prehistoric {
         void UpdateFilter(unsigned layers, unsigned work);
         size_t cascadeBufferBytes = 0;
 
-        void ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, unsigned geometry, unsigned lighting, bool bounceSource = false);
-
-        bool deferBounces = false, lightingChanged = false, globalInjection = false;
+        void ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, const VoxelPublication &publication);
 
         void CascadeBounce(int bounce, bool last);
 
@@ -76,7 +78,11 @@ namespace Prehistoric {
 
         GLuint GetPackedVolume(GLuint &texture, bool mipmaps = false);
 
-        void RenderVolume(bool debugView);
+        bool RenderGeometry(VoxelGeometryUpdate &update);
+
+        bool PrepareLighting();
+
+        void Inject();
 
         void GenerateOccluderMips() const;
 

@@ -116,12 +116,12 @@ namespace Prehistoric {
 
         void UpdateVoxelFollow(unsigned resolution);
 
-        struct VoxelUpdate {
-            enum Mode { Reused, Scrolled, Rebuilt } mode = Reused;
+        size_t BuildVoxelSnapshot(VoxelCascadeSnapshot &snapshot) const;
 
-            uint64_t dirtyCells = 0;
-        } voxelUpdate;
+        size_t BeginVoxelCascades(VoxelSchedule &schedule);
 
+        using VoxelUpdate = VoxelGeometryUpdate;
+        VoxelUpdate voxelUpdate;
         std::array<VoxelUpdate, MaxVoxelCascades> voxelCascadeUpdates{};
 
         float bloomIntensity = 0.05f;

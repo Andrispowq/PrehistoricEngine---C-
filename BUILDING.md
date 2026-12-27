@@ -711,7 +711,8 @@ storage, [Vulkan storage range](https://docs.vulkan.org/spec/latest/chapters/lim
 and OpenGL transfer sizes. It selects the largest supported grid up to the requested size. If even 64³
 cannot fit, it logs that voxel GI is unavailable and disables voxel GI, voxel shadows and the debug view.
 
-Each centre snaps independently to its own voxel size. Rotation and movement
+With camera following enabled, each centre snaps independently to its own voxel size.
+Manual positioning preserves the exact near centre. Rotation and movement
 within a level's snapped cell reuse its geometry. Static mesh scrolling retains
 occupancy, material and emission cells, clears exposed cells and voxelises newly
 exposed regions. Incremental presets test transformed submesh bounds against the
@@ -723,7 +724,12 @@ Tracing uses world-space distances and continues through coarser coverage instea
 of exposing the sky at a near-grid boundary. Hierarchical ray traversal limits
 empty-space steps when entering finer coverage. Adaptive cones use the finest containing level and
 blend premultiplied samples across its edges. Sharp reflections and visibility
-rays use occupancy traversal. Reference mode publishes direct lighting across
+rays use occupancy traversal.
+
+OpenGL and Vulkan both run [
+`VoxelSchedule::Execute`](PrehistoricEngine/src/engine/prehistoric/common/rendering/VoxelCascades.h).
+Each pass receives its grid bounds without moving the renderer's public volume.
+The backends handle their own GPU transfers and synchronization. Reference mode publishes direct lighting across
 all levels before synchronous propagation. Incremental mode checks near coverage
 and one rotating distant grid per frame. A warm update reads previous world-space
 radiance, then publishes changed chains in a packed snapshot. Voxel sun shadows
@@ -731,7 +737,9 @@ force synchronous updates. OpenGL reuses its existing near textures and Vulkan
 uploads the near grid for diffuse tracing. Both backends cache updated distant
 radiance in two 3D textures when cascade filtering is enabled. Each distant grid
 adds about 4 MiB. Propagation and occupancy traversal use the packed snapshot.
-Stationary lighting reuses the snapshot after deferred updates settle.
+After motion stops, deferred grids refresh before the final near update. Disabling GI
+with voxel shadows and debug view off clears the frame's activity counters. Re-enabling
+GI with unchanged inputs can reuse the settled snapshot.
 Existing mesh voxelisation
 samples projected pixel centres, so sub-voxel details can disappear at coarse
 levels. Fully conservative mesh coverage remains a separate improvement.
@@ -762,11 +770,18 @@ python3 tests/temporal_render_smoke.py --voxel-scroll --api Vulkan --app Prehist
 python3 tests/temporal_render_smoke.py --voxel-scroll --api Vulkan --app PrehistoricEditor
 ```
 
-Add `--build-dir build/macos-arm64` for Apple Silicon. The GPU fixture compares
+Add `--build-dir build/macos-arm64` when using the Apple Silicon preset.
+The [CPU sequence tests](tests/unit/rendering/VoxelCascadeTests.cpp) check the order of
+injection, propagation and snapshot copies. The [Vulkan lifetime test](tests/vulkan_pass_lifetime.cpp)
+observes the renderer's public volume during compute dispatches.
+The [scroll fixture](tests/voxel_scroll_driver.h) compares
 all four cascades' scrolled occupancy, material, emission and base radiance against
 fresh full bakes, including diagonal movement, three lighting passes and directional
 mips. It also checks independent snapping, sub-cell/rotation reuse, resize/teleport/
-mutation fallbacks, count changes and debug-level switching. A separate GPU fixture
+mutation fallbacks, count changes and debug-level switching. On a mismatch it prints the
+first differing cell, field, cascade and whether scrolling retained or exposed the cell.
+The final frames check staggered publication sizes, toggle filtering on a settled grid
+and disable and re-enable GI. A separate GPU fixture
 checks distant hits, entry into finer coverage, finite ray limits, outer sky escape
 and constant-radiance/opacity preservation across overlap blending. These checks
 passed on native Vulkan; OpenGL shaders compile offline, but its GPU comparisons

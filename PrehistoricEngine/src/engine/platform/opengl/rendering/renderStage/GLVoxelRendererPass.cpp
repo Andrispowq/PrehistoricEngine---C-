@@ -96,22 +96,25 @@ namespace Prehistoric {
             return {};
         }
 
-        struct BakeInputs {
+        struct GeometryInputs {
             Vector3f center;
             float extent;
+            SceneState meshes;
+            std::vector<TerrainVoxelInput> terrains;
+        };
+
+        // Geometry changes invalidate lighting, so only retain the extra lighting inputs.
+        struct LightingInputs {
             int traceDepth;
             bool voxelSunShadows;
             bool directionalMips;
             uint32_t environment;
-            SceneState meshes;
             SceneState transparentCasters;
-            std::vector<TerrainVoxelInput> terrains;
 
-            bool operator==(const BakeInputs &other) const {
-                return center == other.center && extent == other.extent && traceDepth == other.traceDepth
-                       && voxelSunShadows == other.voxelSunShadows && directionalMips == other.directionalMips
-                       && environment == other.environment && meshes == other.meshes && transparentCasters == other.
-                       transparentCasters && terrains == other.terrains;
+            bool operator==(const LightingInputs &other) const {
+                return traceDepth == other.traceDepth && voxelSunShadows == other.voxelSunShadows &&
+                       directionalMips == other.directionalMips && environment == other.environment &&
+                       transparentCasters == other.transparentCasters;
             }
         };
     }
@@ -180,8 +183,8 @@ namespace Prehistoric {
     }
 
     struct GLVoxelRendererPass::BakeCache {
-        std::optional<BakeInputs> debug;
-        std::optional<BakeInputs> radiance;
+        std::optional<GeometryInputs> geometry;
+        std::optional<LightingInputs> radiance;
         LightingState lighting;
         BakeClock::time_point completed;
         GpuTimer diffuseCompositeTiming;
@@ -319,7 +322,7 @@ namespace Prehistoric {
         glDeleteTextures(1, &scrollScratch);
         bounceSurfaces = scrollScratch = 0;
         debugVolume = emissionVolume = radianceVolume = 0;
-        cache->debug.reset();
+        cache->geometry.reset();
         cache->radiance.reset();
 
         glNamedFramebufferParameteri(framebuffer, GL_FRAMEBUFFER_DEFAULT_WIDTH, size);
@@ -566,7 +569,9 @@ namespace Prehistoric {
 
     void GLVoxelRendererPass::Render() {
         usesOccluders = false;
-        for (auto &timer: cache->timings) timer.Collect();
+        for (auto &timer: cache->timings) {
+            timer.Collect();
+        }
         cache->diffuseCompositeTiming.Collect();
         if (!settings.directionalMips) ReleaseDirectionalMips();
         if (!IsSupported() || !settings.Active() || !Initialise()) return;
@@ -574,65 +579,44 @@ namespace Prehistoric {
         SetResolution(settings.resolution);
         ScopedGpuTimer updateTimer(cache->Timer(GpuStage::CascadeUpdate), true);
 
-        VoxelCascadeSnapshot snapshot;
-        const auto center = renderer->voxelFollowCamera ? renderer->getCamera()->getPosition() : volumeCenter;
-        const auto bytes = MakeVoxelCascades(snapshot, resolution, renderer->voxelCascadeCount,
-                                             {center.x, center.y, center.z}, volumeWidth, settings.directionalMips);
-        const auto minimum = volumeCenter - Vector3f(volumeWidth / 2);
-        snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, volumeWidth};
-        const bool gi = settings.globalIllumination && !settings.debugView;
-        schedule.Begin(snapshot, renderer->voxelIncremental && gi && !settings.voxelSunShadows,
-                       renderer->voxelGeneration, gi ? settings.traceDepth : 0);
-        renderer->voxelScheduled = schedule.selected;
-        renderer->voxelPublishedBytes = 0;
-        renderer->voxelCascadeUpdates = {};
-        unsigned changed = 0;
-        for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-            if (!schedule.Active(i)) continue;
-            if (i && !farCascades[i - 1]) farCascades[i - 1] = std::make_unique < GLVoxelRendererPass > (renderer);
-            auto &pass = i ? *farCascades[i - 1] : *this;
-            if (i) {
-                const auto &b = snapshot.bounds[i];
-                pass.volumeCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
-                pass.volumeWidth = b[3];
-                pass.Initialise();
-                pass.SetResolution(64);
-                for (auto &timer: pass.cache->timings) timer.Collect();
-            }
-            renderer->voxelUpdate = {};
-            pass.globalInjection = false;
-            pass.deferBounces = true;
-            pass.RenderVolume(true);
-            pass.usesOccluders = true;
-            if (!settings.debugView && settings.globalIllumination) pass.RenderVolume(false);
-            if (schedule.reset || (gi && pass.lightingChanged) || renderer->voxelUpdate.dirtyCells)
-                changed |= 1u << i;
-            renderer->voxelCascadeUpdates[i] = renderer->voxelUpdate;
+        const auto bytes = renderer->BeginVoxelCascades(schedule);
+        const auto &snapshot = schedule.published;
+        const bool gi = schedule.depth > 0;
+        for (unsigned i = snapshot.meta[0]; i < MaxVoxelCascades; ++i) {
+            farCascades[i - 1].reset();
         }
-        for (unsigned i = snapshot.meta[0]; i < MaxVoxelCascades; ++i) farCascades[i - 1].reset();
+        auto prepare = [&](unsigned i, const VoxelBounds &bounds) {
+            if (i && !farCascades[i - 1]) farCascades[i - 1] = std::make_unique < GLVoxelRendererPass > (renderer);
+            auto &pass = *GetCascade(i);
+            if (i) {
+                pass.SetVolume(Vector3f(bounds[0], bounds[1], bounds[2]) + Vector3f(bounds[3] / 2), bounds[3]);
+                pass.Initialise();
+                pass.SetResolution(snapshot.grids[i][0]);
+                for (auto &timer: pass.cache->timings) {
+                    timer.Collect();
+                }
+            }
+            const bool geometry = pass.RenderGeometry(renderer->voxelCascadeUpdates[i]);
+            pass.usesOccluders = true;
+            const bool lighting = gi && pass.PrepareLighting();
+            return geometry || lighting;
+        };
+        auto inject = [&](unsigned i, const VoxelBounds &) {
+            GetCascade(i)->Inject();
+        };
+        auto bounce = [&](unsigned i, int round, bool last) {
+            GetCascade(i)->CascadeBounce(round, last);
+        };
+        auto publish = [&](const VoxelPublication &publication) {
+            ExportCascades(snapshot, bytes, publication);
+        };
+        auto measure = [&](auto propagate) {
+            ScopedGpuTimer timer(cache->Timer(GpuStage::Propagation));
+            propagate();
+        };
+        if (schedule.warm) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
+        const unsigned work = schedule.Execute(prepare, inject, bounce, publish, measure);
         renderer->voxelUpdate = renderer->voxelCascadeUpdates[0];
-        const unsigned work = schedule.Work(changed);
-        if (work && gi) {
-            const bool feedback = schedule.warm && settings.traceDepth > 1;
-            if (!schedule.warm) ExportCascades(snapshot, bytes, changed, 0);
-            else glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
-            for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-                if (!(work & (1u << i))) continue;
-                auto &pass = i ? *farCascades[i - 1] : *this;
-                pass.cache->radiance.reset();
-                pass.globalInjection = true;
-                pass.RenderVolume(false);
-            }
-            if (!feedback) ExportCascades(snapshot, bytes, schedule.warm ? changed : 0, work);
-            ScopedGpuTimer bounceTimer(cache->Timer(GpuStage::Propagation));
-            const int rounds = feedback ? 2 : settings.traceDepth;
-            for (int bounce = 1; bounce < rounds; ++bounce) {
-                const bool last = bounce + 1 == rounds;
-                for (unsigned i = 0; i < snapshot.meta[0]; ++i)
-                    if (work & (1u << i)) (i ? *farCascades[i - 1] : *this).CascadeBounce(bounce, last);
-                ExportCascades(snapshot, bytes, feedback ? changed : 0, work, !last);
-            }
-        } else if (work) ExportCascades(snapshot, bytes, changed, 0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
         updateTimer.Stop();
         ScopedGpuTimer uploadTimer(cache->Timer(GpuStage::FilterUpload));
@@ -664,7 +648,8 @@ namespace Prehistoric {
         for (unsigned i = 0; i < 3; ++i) glBindImageTexture(i, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA16F);
     }
 
-    void GLVoxelRendererPass::ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes, unsigned geometry, unsigned lighting, bool bounceSource) {
+    void GLVoxelRendererPass::ExportCascades(const VoxelCascadeSnapshot &snapshot, size_t bytes,
+                                             const VoxelPublication &publication) {
         if (!cascadeBuffer) glCreateBuffers(1, &cascadeBuffer);
         if (cascadeBufferBytes != bytes) {
             glNamedBufferData(cascadeBuffer, bytes, nullptr, GL_DYNAMIC_COPY);
@@ -674,7 +659,7 @@ namespace Prehistoric {
         glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, cascadeBuffer);
         for (unsigned c = 0; c < snapshot.meta[0]; ++c) {
-            auto &pass = c ? *farCascades[c - 1] : *this;
+            auto &pass = *GetCascade(c);
             const auto &grid = snapshot.grids[c];
             auto copy = [&](GLuint texture, uint64_t word, bool integer, unsigned width) {
                 for (unsigned level = 0; width; ++level, width >>= 1) {
@@ -686,13 +671,14 @@ namespace Prehistoric {
                     word += size / 4;
                 }
             };
-            if (geometry & (1u << c)) copy(pass.debugVolume, grid[1], true, grid[0]);
-            if ((lighting & (1u << c)) && pass.radianceVolume) {
-                copy(bounceSource ? pass.bounceVolumes[0] : pass.radianceVolume, grid[2], false, grid[0]);
+            if (publication.geometry & (1u << c)) copy(pass.debugVolume, grid[1], true, grid[0]);
+            if ((publication.lighting & (1u << c)) && pass.radianceVolume) {
+                copy(publication.intermediate ? pass.bounceVolumes[0] : pass.radianceVolume, grid[2], false, grid[0]);
                 if (settings.directionalMips) {
                     const auto chain = VoxelPyramid(grid[0] / 2);
-                    for (unsigned face = 0; face < 6; ++face)
+                    for (unsigned face = 0; face < 6; ++face) {
                         copy(pass.cache->directionalVolumes[face], grid[3] + 2 * face * chain, false, grid[0] / 2);
+                    }
                 }
             }
         }
@@ -701,186 +687,199 @@ namespace Prehistoric {
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, cascadeBuffer);
     }
 
-    void GLVoxelRendererPass::RenderVolume(bool debugView) {
-        if (!debugView) lightingChanged = false;
-        const auto lighting = debugView ? LightingState{} : CaptureSun(*renderer);
-        const int traceDepth = debugView ? 1 : std::clamp(settings.traceDepth, 1, VoxelSettings::MaxTraceDepth);
-        BakeInputs inputs{
-            volumeCenter, volumeWidth, traceDepth,
-            !debugView && UsesVoxelSunShadows(), !debugView && settings.directionalMips,
-            !debugView ? static_cast<GLRenderer *>(renderer)->getEnvironmentLighting().getEnvironmentMap()->getID() : 0,
-            CaptureBatches(renderer->getModels3D(), CaptureMode::Radiance, true), {}
-        };
+    static void UnbindVoxelImages() {
+        for (unsigned i = 0; i < 4; ++i) {
+            glBindImageTexture(i, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32UI);
+        }
+    }
+
+    bool GLVoxelRendererPass::RenderGeometry(VoxelGeometryUpdate &update) {
         const auto minimum = volumeCenter - Vector3f(volumeWidth * 0.5f);
-        inputs.terrains = CollectTerrainVoxels(*renderer, {minimum.x, minimum.y, minimum.z, volumeWidth},
-                                               unsigned(resolution), true);
-        if (!debugView && lighting.source && !inputs.voxelSunShadows)
-            inputs.transparentCasters = CaptureBatches(renderer->getModelsTransparency(), CaptureMode::ShadowCasters);
-        auto &previous = debugView ? cache->debug : cache->radiance;
-        if (previous && *previous == inputs) {
-            if (debugView || lighting == cache->lighting) return;
-            const auto interval = std::chrono::duration<float>(__EnvironmentMapConfig.atmosphereRefreshSeconds);
-            if (lighting.source == cache->lighting.source && BakeClock::now() - cache->completed < interval) return;
-        }
-        if (!debugView && deferBounces && !globalInjection) {
-            lightingChanged = true;
-            return;
-        }
-        ScopedGpuTimer timer(cache->Timer(debugView ? GpuStage::Occluders : GpuStage::Injection));
-        if (debugView) {
-            VoxelScroll scroll;
-            if (previous && inputs.terrains.empty()) {
-                auto comparison = inputs;
-                comparison.center = previous->center;
-                if (comparison == *previous)
-                    scroll = PlanVoxelScroll({
-                                                 previous->center.x, previous->center.y, previous->center.z,
-                                                 previous->extent
-                                             },
-                                             {volumeCenter.x, volumeCenter.y, volumeCenter.z, volumeWidth},
-                                             unsigned(resolution));
+        GeometryInputs inputs{
+            volumeCenter, volumeWidth, CaptureBatches(renderer->getModels3D(), CaptureMode::Radiance, true),
+            CollectTerrainVoxels(*renderer, {minimum.x, minimum.y, minimum.z, volumeWidth}, unsigned(resolution), true)
+        };
+        const auto &previous = cache->geometry;
+        VoxelScroll scroll;
+        if (previous && previous->extent == volumeWidth && previous->meshes == inputs.meshes &&
+            previous->terrains == inputs.terrains) {
+            if (previous->center == volumeCenter) return false;
+            if (inputs.terrains.empty()) {
+                const auto &old = previous->center;
+                scroll = PlanVoxelScroll({old.x, old.y, old.z, volumeWidth},
+                                         {volumeCenter.x, volumeCenter.y, volumeCenter.z, volumeWidth},
+                                         unsigned(resolution));
             }
-            GetPackedVolume(debugVolume, true);
-            GetPackedVolume(bounceSurfaces);
-            GetPackedVolume(emissionVolume);
-            const GLuint volumes[] = {debugVolume, bounceSurfaces, emissionVolume};
-            const GLuint empty = 0;
-            for (GLuint volume: volumes) {
-                if (scroll.incremental) {
-                    GetPackedVolume(scrollScratch);
-                    glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
-                    glCopyImageSubData(volume, GL_TEXTURE_3D, 0, 0, 0, 0, scrollScratch, GL_TEXTURE_3D, 0, 0, 0, 0,
-                                       resolution, resolution, resolution);
-                    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-                    glBindImageTexture(0, scrollScratch, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
-                    glBindImageTexture(1, volume, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R32UI);
-                    scrollShader->Bind(nullptr);
-                    scrollShader->SetUniform("scrollDelta",
-                                             Vector3f(float(scroll.delta[0]), float(scroll.delta[1]),
-                                                      float(scroll.delta[2])));
-                    glDispatchCompute((resolution + 3) / 4, (resolution + 3) / 4, (resolution + 3) / 4);
-                    scrollShader->Unbind();
-                    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
-                } else glClearTexImage(volume, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &empty);
+        }
+        ScopedGpuTimer timer(cache->Timer(GpuStage::Occluders));
+        GetPackedVolume(debugVolume, true);
+        GetPackedVolume(bounceSurfaces);
+        GetPackedVolume(emissionVolume);
+        const GLuint volumes[] = {debugVolume, bounceSurfaces, emissionVolume};
+        const GLuint empty = 0;
+        for (GLuint volume: volumes) {
+            if (scroll.incremental) {
+                GetPackedVolume(scrollScratch);
+                glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+                glCopyImageSubData(volume, GL_TEXTURE_3D, 0, 0, 0, 0, scrollScratch, GL_TEXTURE_3D, 0, 0, 0, 0,
+                                   resolution, resolution, resolution);
+                glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                glBindImageTexture(0, scrollScratch, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
+                glBindImageTexture(1, volume, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R32UI);
+                scrollShader->Bind(nullptr);
+                scrollShader->SetUniform("scrollDelta",
+                                         Vector3f(float(scroll.delta[0]), float(scroll.delta[1]),
+                                                  float(scroll.delta[2])));
+                glDispatchCompute((resolution + 3) / 4, (resolution + 3) / 4, (resolution + 3) / 4);
+                scrollShader->Unbind();
+                glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
+            } else {
+                glClearTexImage(volume, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &empty);
             }
-            for (unsigned i = 0; i < 3; ++i) glBindImageTexture(i, volumes[i], 0, GL_TRUE, 0, GL_READ_WRITE, GL_R32UI);
-            GLint viewport[4], drawFramebuffer, polygonMode[2];
-            glGetIntegerv(GL_VIEWPORT, viewport);
-            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
-            glGetIntegerv(GL_POLYGON_MODE, polygonMode);
-            const bool culling = glIsEnabled(GL_CULL_FACE), scissor = glIsEnabled(GL_SCISSOR_TEST);
-            const bool discard = glIsEnabled(GL_RASTERIZER_DISCARD);
-            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-            glDisable(GL_CULL_FACE);
-            glDisable(GL_SCISSOR_TEST);
-            glDisable(GL_RASTERIZER_DISCARD);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
-            glViewport(0, 0, resolution, resolution);
-            auto *shader = static_cast<GLVoxelisationShader *>(voxelisationShader.pointer);
-            shader->Bind(nullptr);
-            shader->SetUniform("volumeMin", minimum);
-            shader->SetUniformf("volumeExtent", volumeWidth);
-            shader->SetUniformi("incremental", scroll.incremental);
-            shader->SetUniformi("gridResolution", resolution);
-            shader->SetUniform("scrollDelta",
-                               Vector3f(float(scroll.delta[0]), float(scroll.delta[1]), float(scroll.delta[2])));
-            for (const auto &[pipeline, batches]: renderer->getModels3D()) {
-                auto *buffer = static_cast<GLGraphicsPipeline *>(pipeline)->getVertexBuffer();
-                if (buffer->getType() != VertexBufferType::MESH) continue;
-                auto &model = static_cast<MeshVertexBuffer *>(buffer)->getModel();
-                buffer->Bind(nullptr);
-                for (const auto &[material, objects]: batches)
-                    for (uint32_t i = 0; i < buffer->getSubmeshCount(); ++i)
-                        for (const auto *object: objects) {
-                            if (renderer->voxelIncremental && !static_cast<MeshVertexBuffer*>(buffer)->IntersectsVolume(
-                                    i, object->getParent()->getWorldTransform().getTransformationMatrix(),
-                                    minimum, volumeWidth))
-                                continue;
-                            shader->SetSurface(
-                                GLVoxelisationShader::GetSurface(object->ResolveSubmeshMaterial(model, i, material),
-                                                                 true));
-                            shader->UpdateObjectUniforms(object->getParent());
-                            buffer->Draw(nullptr, i);
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            glBindImageTexture(i, volumes[i], 0, GL_TRUE, 0, GL_READ_WRITE, GL_R32UI);
+        }
+        GLint viewport[4], drawFramebuffer, polygonMode[2];
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+        glGetIntegerv(GL_POLYGON_MODE, polygonMode);
+        const bool culling = glIsEnabled(GL_CULL_FACE), scissor = glIsEnabled(GL_SCISSOR_TEST);
+        const bool discard = glIsEnabled(GL_RASTERIZER_DISCARD);
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_RASTERIZER_DISCARD);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+        glViewport(0, 0, resolution, resolution);
+        auto *shader = static_cast<GLVoxelisationShader *>(voxelisationShader.pointer);
+        shader->Bind(nullptr);
+        shader->SetUniform("volumeMin", minimum);
+        shader->SetUniformf("volumeExtent", volumeWidth);
+        shader->SetUniformi("incremental", scroll.incremental);
+        shader->SetUniformi("gridResolution", resolution);
+        shader->SetUniform("scrollDelta",
+                           Vector3f(float(scroll.delta[0]), float(scroll.delta[1]), float(scroll.delta[2])));
+        for (const auto &[pipeline, batches]: renderer->getModels3D()) {
+            auto *buffer = static_cast<GLGraphicsPipeline *>(pipeline)->getVertexBuffer();
+            if (buffer->getType() != VertexBufferType::MESH) continue;
+            auto &model = static_cast<MeshVertexBuffer *>(buffer)->getModel();
+            buffer->Bind(nullptr);
+            for (const auto &[material, objects]: batches) {
+                for (uint32_t i = 0; i < buffer->getSubmeshCount(); ++i) {
+                    for (const auto *object: objects) {
+                        if (renderer->voxelIncremental && !static_cast<MeshVertexBuffer *>(buffer)->IntersectsVolume(
+                                i, object->getParent()->getWorldTransform().getTransformationMatrix(),
+                                minimum, volumeWidth)) {
+                            continue;
                         }
-                buffer->Unbind();
-            }
-            shader->Unbind();
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-            glPolygonMode(GL_FRONT_AND_BACK, polygonMode[0]);
-            if (culling) glEnable(GL_CULL_FACE);
-            if (scissor) glEnable(GL_SCISSOR_TEST);
-            if (discard) glEnable(GL_RASTERIZER_DISCARD);
-            if (!inputs.terrains.empty()) {
-                if (!terrainShader) {
-                    terrainShader = std::make_unique<GLShader>();
-                    terrainShader->AddShader(ResourceLoader::LoadShaderGL("opengl/voxel/terrain_CS.glsl"),
-                                             COMPUTE_SHADER);
-                    terrainShader->CompileShader();
-                    glGenBuffers(1, &terrainParameters);
+                        shader->SetSurface(GLVoxelisationShader::GetSurface(
+                            object->ResolveSubmeshMaterial(model, i, material), true));
+                        shader->UpdateObjectUniforms(object->getParent());
+                        buffer->Draw(nullptr, i);
+                    }
                 }
-                terrainShader->Bind(nullptr);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, terrainParameters);
-                for (const auto &terrain: inputs.terrains) {
-                    glBindBuffer(GL_SHADER_STORAGE_BUFFER, terrainParameters);
-                    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(TerrainVoxelParameters), &terrain.parameters,
-                                 GL_STREAM_DRAW);
-                    for (unsigned i = 0; i < terrain.textures.size(); ++i) terrain.textures[i]->Bind(i);
-                    const auto &region = terrain.parameters.region;
-                    glDispatchCompute((unsigned(region[2]) + 7) / 8, (unsigned(region[3]) + 7) / 8, 1);
-                }
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
-                glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-                terrainShader->Unbind();
             }
-            glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
-            GenerateOccluderMips();
-            renderer->voxelUpdate.mode = scroll.incremental
-                                             ? Renderer::VoxelUpdate::Scrolled
-                                             : Renderer::VoxelUpdate::Rebuilt;
-            renderer->voxelUpdate.dirtyCells = scroll.incremental
-                                                   ? scroll.dirtyCells
-                                                   : uint64_t(resolution) * resolution * resolution;
-            cache->radiance.reset(); // Changed occlusion may affect light throughout the retained region.
-        } else {
-            AllocateRadianceVolume(radianceVolume, resolution);
-            GLint viewport[4], drawFramebuffer;
-            glGetIntegerv(GL_VIEWPORT, viewport);
-            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
-            const auto lightSpace = lighting.source && !inputs.voxelSunShadows
-                                        ? RenderSunShadow(lighting.direction)
-                                        : Matrix4f::Identity();
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-            injectShader->Bind(nullptr);
-            injectShader->SetUniformi("globalInjection", globalInjection);
-            BindOccluders(*injectShader, 8);
-            injectShader->SetUniform("sunDirection", lighting.direction);
-            injectShader->SetUniform("sunRadiance", lighting.radiance);
-            injectShader->SetUniform("lightViewProjection", lightSpace);
-            injectShader->SetUniformf("shadowBias", 1.5f * CubeDiagonal / (VoxelShadowSize * (CubeDiagonal + 1.0f)));
-            injectShader->SetUniformi("useVoxelSunShadows", inputs.voxelSunShadows);
-            injectShader->SetUniformi("useTerrainOcclusion", !inputs.terrains.empty());
-            glBindTextureUnit(1, shadowDepth);
-            glBindImageTexture(0, debugVolume, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
-            glBindImageTexture(1, bounceSurfaces, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
-            glBindImageTexture(2, emissionVolume, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
-            glBindImageTexture(3, radianceVolume, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
-            glDispatchCompute((resolution + 3) / 4, (resolution + 3) / 4, (resolution + 3) / 4);
-            glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
-            injectShader->Unbind();
-            timer.Stop();
-            if (traceDepth == 1) ReleaseBounceVolumes();
-            {
-                ScopedGpuTimer mipTimer(cache->Timer(GpuStage::RadianceMips));
-                GenerateRadianceMips(radianceVolume);
-            }
-            cache->lighting = lighting;
-            lightingChanged = true;
-            cache->completed = BakeClock::now();
+            buffer->Unbind();
         }
-        for (unsigned i = 0; i < 4; ++i) glBindImageTexture(i, 0, 0, GL_FALSE, 0, GL_READ_ONLY, GL_R32UI);
-        previous = std::move(inputs);
+        shader->Unbind();
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        glPolygonMode(GL_FRONT_AND_BACK, polygonMode[0]);
+        if (culling) glEnable(GL_CULL_FACE);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        if (discard) glEnable(GL_RASTERIZER_DISCARD);
+        if (!inputs.terrains.empty()) {
+            if (!terrainShader) {
+                terrainShader = std::make_unique<GLShader>();
+                terrainShader->AddShader(ResourceLoader::LoadShaderGL("opengl/voxel/terrain_CS.glsl"),
+                                         COMPUTE_SHADER);
+                terrainShader->CompileShader();
+                glGenBuffers(1, &terrainParameters);
+            }
+            terrainShader->Bind(nullptr);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, terrainParameters);
+            for (const auto &terrain: inputs.terrains) {
+                glBindBuffer(GL_SHADER_STORAGE_BUFFER, terrainParameters);
+                glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(TerrainVoxelParameters), &terrain.parameters,
+                             GL_STREAM_DRAW);
+                for (unsigned i = 0; i < terrain.textures.size(); ++i) {
+                    terrain.textures[i]->Bind(i);
+                }
+                const auto &region = terrain.parameters.region;
+                glDispatchCompute((unsigned(region[2]) + 7) / 8, (unsigned(region[3]) + 7) / 8, 1);
+            }
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+            terrainShader->Unbind();
+        }
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        GenerateOccluderMips();
+        update.Record(scroll, unsigned(resolution));
+        cache->radiance.reset(); // Changed occlusion may affect light throughout the retained region.
+        UnbindVoxelImages();
+        cache->geometry = std::move(inputs);
+        return true;
+    }
+
+    bool GLVoxelRendererPass::PrepareLighting() {
+        const auto lighting = CaptureSun(*renderer);
+        LightingInputs inputs{
+            settings.traceDepth, UsesVoxelSunShadows(), settings.directionalMips,
+            static_cast<GLRenderer *>(renderer)->getEnvironmentLighting().getEnvironmentMap()->getID(), {}
+        };
+        if (lighting.source && !inputs.voxelSunShadows) {
+            inputs.transparentCasters = CaptureBatches(renderer->getModelsTransparency(), CaptureMode::ShadowCasters);
+        }
+        if (cache->radiance && *cache->radiance == inputs) {
+            if (lighting == cache->lighting) return false;
+            const auto interval = std::chrono::duration<float>(__EnvironmentMapConfig.atmosphereRefreshSeconds);
+            if (lighting.source == cache->lighting.source && BakeClock::now() - cache->completed < interval) return
+                    false;
+        }
+        cache->radiance = std::move(inputs);
+        return true;
+    }
+
+    void GLVoxelRendererPass::Inject() {
+        const auto &inputs = *cache->radiance;
+        const auto lighting = CaptureSun(*renderer);
+        ScopedGpuTimer timer(cache->Timer(GpuStage::Injection));
+        AllocateRadianceVolume(radianceVolume, resolution);
+        GLint viewport[4], drawFramebuffer;
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
+        const auto lightSpace = lighting.source && !inputs.voxelSunShadows
+                                    ? RenderSunShadow(lighting.direction)
+                                    : Matrix4f::Identity();
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        injectShader->Bind(nullptr);
+        injectShader->SetUniformi("globalInjection", 1);
+        BindOccluders(*injectShader, 8);
+        injectShader->SetUniform("sunDirection", lighting.direction);
+        injectShader->SetUniform("sunRadiance", lighting.radiance);
+        injectShader->SetUniform("lightViewProjection", lightSpace);
+        injectShader->SetUniformf("shadowBias", 1.5f * CubeDiagonal / (VoxelShadowSize * (CubeDiagonal + 1.0f)));
+        injectShader->SetUniformi("useVoxelSunShadows", inputs.voxelSunShadows);
+        injectShader->SetUniformi("useTerrainOcclusion", !cache->geometry->terrains.empty());
+        glBindTextureUnit(1, shadowDepth);
+        glBindImageTexture(0, debugVolume, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
+        glBindImageTexture(1, bounceSurfaces, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
+        glBindImageTexture(2, emissionVolume, 0, GL_TRUE, 0, GL_READ_ONLY, GL_R32UI);
+        glBindImageTexture(3, radianceVolume, 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+        glDispatchCompute((resolution + 3) / 4, (resolution + 3) / 4, (resolution + 3) / 4);
+        glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        injectShader->Unbind();
+        timer.Stop();
+        if (inputs.traceDepth == 1) ReleaseBounceVolumes();
+        {
+            ScopedGpuTimer mipTimer(cache->Timer(GpuStage::RadianceMips));
+            GenerateRadianceMips(radianceVolume);
+        }
+        cache->lighting = lighting;
+        cache->completed = BakeClock::now();
+        UnbindVoxelImages();
     }
 
     void GLVoxelRendererPass::AllocateIndirectImage(uint32_t width, uint32_t height) {

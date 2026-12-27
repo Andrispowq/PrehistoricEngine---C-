@@ -148,4 +148,10 @@ The game, demo and editor each rendered a third frame in the standalone Vulkan b
 
 The P0–P2 checks also covered the packed and filtered Vulkan trace descriptor layouts and the Vulkan scroll and cascade traversal drivers in the demo and editor. The Windows runs used the existing drivers with scratch MSVC builds because the Python runner expects Unix compiler and linker flags.
 
-The OpenGL scroll readback remains open. The demo and editor timed out in the standard driver. A scratch demo driver that logged exceptions identified the [frame 11 diagonal scroll comparison](../tests/voxel_scroll_driver.h#L142). The scrolled buffers differed from a fresh bake by 156 geometry words and 105 lighting words. The same counts occurred with the original shaders and again with the original OpenGL voxel pass from 857edd1 linked into the scratch driver. That control adapted the allocation function signature to the current header. The test disables hardware filtering and staggering. Its first single-axis comparison passed. The cause of the diagonal difference and the editor timeout still need investigation.
+The OpenGL scroll readback remains open. The demo and editor timed out in the standard driver. A scratch demo driver
+that logged exceptions identified the [frame 11 diagonal scroll comparison](../tests/voxel_scroll_driver.h#L167). The
+scrolled buffers differed from a fresh bake by 156 geometry words and 105 lighting words. The same counts occurred with
+the original shaders and again with the original OpenGL voxel pass from 857edd1 linked into the scratch driver. That
+control adapted the allocation function signature to the current header. The test disables hardware filtering and
+staggering. Its first single-axis comparison passed. The cause of the diagonal difference and the editor timeout still
+need investigation.

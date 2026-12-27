@@ -29,12 +29,39 @@ public:
         auto compare = [&]() {
             auto fresh = ReadVoxelCascades(*renderer);
             if (fresh != scrolled) {
+                if (fresh.size() != scrolled.size()) throw std::runtime_error("Scroll changed grid layout");
+                constexpr size_t cells = 64 * 64 * 64;
                 size_t geometry = 0, light = 0;
-                for (size_t i = 0; i < fresh.size(); ++i)
-                    if (fresh[i] != scrolled[i]) (i % (5 * 64 * 64 * 64) < 3 * 64 * 64 * 64 ? geometry : light)++;
+                for (size_t i = 0; i < fresh.size(); ++i) {
+                    if (fresh[i] == scrolled[i]) continue;
+                    const auto word = i % (5 * cells);
+                    if (!geometry && !light) {
+                        const auto level = i / (5 * cells);
+                        const auto shift = PlanVoxelScroll(previous.bounds[level], current.bounds[level], 64);
+                        const auto cell = word < 3 * cells ? word % cells : (word - 3 * cells) / 2;
+                        const int xyz[] = {int(cell % 64), int(cell / 64 % 64), int(cell / 4096)};
+                        bool retained = true;
+                        for (int axis = 0; axis < 3; ++axis) {
+                            const int old = xyz[axis] + shift.delta[axis];
+                            retained &= old >= 0 && old < 64;
+                        }
+                        const char *fields[] = {"occupancy", "surface", "emission", "radiance", "radiance"};
+                        std::fprintf(stderr, "First mismatch at frame %u, cascade %zu, %s (%d,%d,%d), %s, "
+                                     "scrolled %08x, rebuilt %08x\n", frame, level, fields[word / cells],
+                                     xyz[0], xyz[1], xyz[2], retained ? "retained" : "exposed", scrolled[i], fresh[i]);
+                    }
+                    if (word < 3 * cells) ++geometry;
+                    else ++light;
+                }
                 throw std::runtime_error(
                     "Scroll/full mismatch: geometry=" + std::to_string(geometry) + " light=" + std::to_string(light));
             }
+        };
+        auto scrollTo = [&](const Vector3f &next) {
+            const auto eye = camera->getPosition();
+            MakeVoxelCascades(previous, 64, 4, {eye.x, eye.y, eye.z}, 32, true);
+            MakeVoxelCascades(current, 64, 4, {next.x, next.y, next.z}, 32, true);
+            camera->setPosition(next);
         };
         if (frame == 1) {
             renderer->voxelIncremental = false;
@@ -50,6 +77,7 @@ public:
             camera->setPosition({0, 0, 0});
             auto settings = renderer->GetVoxelSettings();
             settings.globalIllumination = true;
+            settings.voxelSunShadows = false;
             settings.debugView = false;
             settings.resolution = 64;
             settings.traceDepth = 3;
@@ -97,7 +125,7 @@ public:
         }
         if (frame == 5) {
             expect(Mode::Reused);
-            camera->setPosition({0.5f, 0, 0});
+            scrollTo({0.5f, 0, 0});
         }
         if (frame == 6) {
             expect(Mode::Scrolled);
@@ -119,7 +147,7 @@ public:
             expect(Mode::Rebuilt);
             compare();
             renderer->voxelFollowCamera = true;
-            camera->setPosition({-0.5f, 0.5f, -1});
+            scrollTo({-0.5f, 0.5f, -1});
         }
         if (frame == 9) {
             expect(Mode::Scrolled);
@@ -172,9 +200,53 @@ public:
             renderer->SetVoxelSettings(settings);
         }
         if (frame == 23) {
+            renderer->voxelIncremental = true;
+            ++renderer->voxelGeneration;
+        }
+        if (frame == 24) {
+            if (renderer->voxelScheduled != 15 || !renderer->voxelPublishedBytes) {
+                throw std::runtime_error("Incremental mode missed a cold cascade");
+            }
+            camera->setPosition({0.5f, 0, 0});
+        }
+        if (frame >= 25 && frame <= 30) {
+            const unsigned selection[] = {3, 5, 9, 3, 5, 9};
+            const auto light = VoxelFilterBytes(64);
+            const uint64_t bytes[] = {2 * (4 * VoxelPyramid(64) + light), light, light, light, light, 0};
+            if (renderer->voxelScheduled != selection[frame - 25] || renderer->voxelPublishedBytes != bytes[
+                    frame - 25]) {
+                throw std::runtime_error("Unexpected incremental publication at frame " + std::to_string(frame) +
+                                         ", scheduled " + std::to_string(renderer->voxelScheduled) +
+                                         ", bytes " + std::to_string(renderer->voxelPublishedBytes));
+            }
+        }
+        if (frame == 30) {
+            scrolled = ReadVoxelCascades(*renderer);
+            renderer->voxelHardwareFilter = true;
+        }
+        if (frame == 31) {
+            if (renderer->voxelPublishedBytes || ReadVoxelCascades(*renderer) != scrolled) {
+                throw std::runtime_error("Changing only the filter changed the settled snapshot");
+            }
+            std::fprintf(stderr, "VOXEL filter: %s\n", renderer->voxelFilterActive ? "texture" : "buffer fallback");
+            renderer->SetVoxelGI(false);
+        }
+        if (frame == 32) {
+            if (renderer->voxelScheduled || renderer->voxelPublishedBytes || renderer->voxelFilterActive) {
+                throw std::runtime_error("Disabled GI reported stale cascade work or filtering");
+            }
+            renderer->voxelHardwareFilter = false;
+            renderer->SetVoxelGI(true);
+        }
+        if (frame == 33) {
+            if (renderer->voxelFilterActive || !renderer->voxelScheduled || renderer->voxelPublishedBytes ||
+                ReadVoxelCascades(*renderer) != scrolled) {
+                throw std::runtime_error("GI did not resume with the settled cascades");
+            }
             std::fprintf(
                 stderr,
-                "VOXEL SCROLL PASS: subcell/rotation reuse, four cascades axis/diagonal scroll equals full geometry and radiance, resize/teleport/mutation fallback\n");
+                "VOXEL SCROLL PASS: subcell/rotation reuse, four cascades axis/diagonal scroll equals full geometry "
+                "and radiance, resize/teleport/mutation fallback, staggered updates, filtering and GI toggles\n");
             Application::Get().Stop();
         }
     }
@@ -183,5 +255,6 @@ private:
     Prehistoric::Scene *scene;
     Prehistoric::GameObject *moving = nullptr;
     unsigned frame = 0, frames = 0;
+    Prehistoric::VoxelCascadeSnapshot previous{}, current{};
     std::vector<uint32_t> scrolled;
 };

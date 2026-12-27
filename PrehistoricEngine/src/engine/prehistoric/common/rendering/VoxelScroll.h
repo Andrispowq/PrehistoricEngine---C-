@@ -15,6 +15,17 @@ namespace Prehistoric {
         uint64_t dirtyCells = 0;
     };
 
+    struct VoxelGeometryUpdate {
+        enum Mode { Reused, Scrolled, Rebuilt } mode = Reused;
+
+        uint64_t dirtyCells = 0;
+
+        void Record(const VoxelScroll &scroll, unsigned resolution) {
+            mode = scroll.incremental ? Scrolled : Rebuilt;
+            dirtyCells = scroll.incremental ? scroll.dirtyCells : uint64_t(resolution) * resolution * resolution;
+        }
+    };
+
     inline VoxelScroll PlanVoxelScroll(const std::array<float, 4> &previous,
                                        const std::array<float, 4> &current, unsigned resolution) {
         VoxelScroll plan;

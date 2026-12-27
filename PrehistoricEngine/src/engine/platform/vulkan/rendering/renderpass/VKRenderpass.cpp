@@ -796,23 +796,14 @@ namespace Prehistoric {
         const auto &options = renderer.GetVoxelSettings();
         if (options.debugView) {
             const VkRenderPass pass = OutputPass();
-            const auto center = renderer.voxelCenter;
-            const float width = renderer.voxelExtent;
             VoxelCascadeSnapshot snapshot;
-            const auto eye = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : center;
-            MakeVoxelCascades(snapshot, options.resolution, renderer.voxelCascadeCount,
-                              {eye.x, eye.y, eye.z}, width, false);
+            renderer.BuildVoxelSnapshot(snapshot);
             const int selected = std::clamp(renderer.voxelDebugCascade, 0, int(snapshot.meta[0]) - 1);
-            if (selected) {
-                const auto &b = snapshot.bounds[selected];
-                renderer.voxelCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
-                renderer.voxelExtent = b[3];
-            }
-            Voxels(selected ? 64 : options.resolution, false)
-                    .Render(command, renderer, pass, editorOutput ? editorFramebuffer : framebuffer, extent);
+            Voxels(snapshot.grids[selected][0], false)
+                    .Render(command, renderer, pass, editorOutput ? editorFramebuffer : framebuffer, extent,
+                            snapshot.bounds[selected]);
             renderer.voxelCascadeUpdates[selected] = renderer.voxelUpdate;
-            renderer.voxelCenter = center;
-            renderer.voxelExtent = width;
+            renderer.voxelScheduled = 1u << selected;
         } else {
             RenderLitHDR(commandBuffer, renderer, bloomEnabled, underwater);
             DrawPresentation(command, renderer, true);

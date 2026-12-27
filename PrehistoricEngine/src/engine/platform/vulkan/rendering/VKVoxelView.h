@@ -18,12 +18,12 @@ namespace Prehistoric {
         ~VKVoxelView();
 
         void Render(VkCommandBuffer cmd, VKRenderer &renderer, VkRenderPass pass, VkFramebuffer frame,
-                    VkExtent2D extent);
+                    VkExtent2D extent, const VoxelBounds &grid);
 
-        void Prepare(VkCommandBuffer cmd, VKRenderer &renderer, bool deferBounces = false,
-                     bool globalInjection = false);
+        bool Prepare(VkCommandBuffer cmd, VKRenderer &renderer, const VoxelBounds &grid, VoxelGeometryUpdate &update);
 
-        bool lightingChanged = false;
+        void Inject(VkCommandBuffer cmd, VKRenderer &renderer, const VoxelBounds &grid);
+
         bool reportTimings = true;
         VkBuffer cascadeSource = VK_NULL_HANDLE, boundCascadeSource = VK_NULL_HANDLE;
         size_t cascadeSourceBytes = 0;
@@ -62,6 +62,8 @@ namespace Prehistoric {
 
     private:
         using Vec4 = std::array<float, 4>;
+
+        struct LightingDispatch;
 
         struct Surface {
             std::array<float, 16> model;

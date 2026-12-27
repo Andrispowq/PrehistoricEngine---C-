@@ -54,6 +54,30 @@ namespace Prehistoric {
         ResetTemporalHistory();
     }
 
+    size_t Renderer::BuildVoxelSnapshot(VoxelCascadeSnapshot &snapshot) const {
+        const auto volume = GetVoxelVolume();
+        const Vector3f center(volume.x, volume.y, volume.z);
+        const auto eye = voxelFollowCamera ? camera->getPosition() : center;
+        const auto bytes = MakeVoxelCascades(snapshot, voxelSettings.resolution, voxelCascadeCount,
+                                             {eye.x, eye.y, eye.z}, volume.w, voxelSettings.directionalMips);
+        if (!bytes) throw std::runtime_error("Invalid voxel cascade layout");
+        // Preserve the near grid exactly, including an unsnapped manual position.
+        const auto minimum = center - Vector3f(volume.w * 0.5f);
+        snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, volume.w};
+        return bytes;
+    }
+
+    size_t Renderer::BeginVoxelCascades(VoxelSchedule &schedule) {
+        VoxelCascadeSnapshot snapshot;
+        const auto bytes = BuildVoxelSnapshot(snapshot);
+        const bool gi = voxelSettings.globalIllumination && !voxelSettings.debugView;
+        const bool incremental = voxelIncremental && gi && !voxelSettings.voxelSunShadows;
+        schedule.Begin(snapshot, incremental, voxelGeneration, gi ? voxelSettings.traceDepth : 0);
+        voxelScheduled = schedule.selected;
+        voxelCascadeBytes = bytes;
+        return bytes;
+    }
+
     void Renderer::PrepareVoxelGrid() {
         const auto supports = [this](const VoxelSettings &grid) { return SupportsVoxelGrid(grid); };
         if (!voxelSettings.Active() || voxelSettings.FitResolution(supports)) {
@@ -63,16 +87,11 @@ namespace Prehistoric {
 
         voxelSettings.debugView = voxelSettings.globalIllumination = voxelSettings.voxelSunShadows = false;
         ResetTemporalHistory();
-        voxelCascadeBytes = voxelPublishedBytes = 0;
-        voxelScheduled = 0;
-        voxelFilterActive = false;
-        voxelUpdate = {};
-        voxelCascadeUpdates = {};
+        voxelCascadeBytes = 0;
         PR_LOG_WARNING("Voxel GI unavailable. No supported grid fits the current device limits and budget.\n");
     }
 
     void Renderer::UpdateVoxelFollow(unsigned resolution) {
-        voxelUpdate = {};
         if (!voxelFollowCamera || !resolution) return;
         const auto bounds = GetVoxelVolume();
         const auto eye = camera->getPosition();
@@ -199,6 +218,11 @@ namespace Prehistoric {
         UpdateEnvironmentLighting();
         // Fallback can disable voxel view and a snapped volume jump can invalidate history.
         // Resolve both before choosing temporal effects and collecting this frame's transforms.
+        voxelScheduled = 0;
+        voxelPublishedBytes = 0;
+        voxelFilterActive = false;
+        voxelUpdate = {};
+        voxelCascadeUpdates = {};
         PrepareVoxelGrid();
         const bool useTemporal = UseTemporalEffects();
         if (useTemporal) {

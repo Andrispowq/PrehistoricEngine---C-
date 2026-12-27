@@ -44,6 +44,9 @@ namespace {
 
     thread_local VkDevice drawDevice{};
     thread_local std::string draws;
+    thread_local const Prehistoric::VKRenderer *observedRenderer = nullptr;
+    thread_local Prehistoric::Vector4f expectedVolume;
+    thread_local unsigned dispatches = 0, changedVolumes = 0;
 
     class SingleFrame final : public Prehistoric::Layer {
     public:
@@ -74,9 +77,19 @@ namespace {
         settings.resolution = 64;
         settings.traceDepth = 2;
         renderer.SetVoxelSettings(settings);
+        renderer.voxelFollowCamera = false;
+        renderer.SetVoxelVolume({1.25f, 2.5f, -3.25f}, 32);
+        expectedVolume = renderer.GetVoxelVolume();
         draws.clear();
         app.PushOverlay(new SingleFrame());
+        dispatches = changedVolumes = 0;
+        observedRenderer = &renderer;
         app.Run();
+        observedRenderer = nullptr;
+        if (!dispatches || changedVolumes) {
+            throw std::runtime_error("Renderer volume changed during " + std::to_string(changedVolumes) +
+                                     " of " + std::to_string(dispatches) + " compute dispatches");
+        }
 
         // A cold bake publishes geometry once and both rounds of lighting.
         const auto bytes = 2 * (4 * VoxelPyramid(64) + 2 * VoxelFilterBytes(64));
@@ -84,7 +97,8 @@ namespace {
             throw std::runtime_error("Unexpected frame, published " + std::to_string(renderer.voxelPublishedBytes) +
                                      " bytes, draws " + draws);
         }
-        std::cout << "LIFETIME frame verified two cascades, world effects and foreground model" << std::endl;
+        std::cout << "LIFETIME frame verified two cascades, world effects and foreground model, "
+                << dispatches << " dispatches with unchanged volume" << std::endl;
     }
 
     template<typename Handle>
@@ -193,6 +207,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice device, VkPipe
         Track("Pipeline", output[i]);
     }
     return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdDispatch(VkCommandBuffer command, uint32_t x, uint32_t y, uint32_t z) {
+    const auto device = drawDevice;
+    if (observedRenderer) {
+        ++dispatches;
+        if (!(observedRenderer->GetVoxelVolume() == expectedVolume)) ++changedVolumes;
+    }
+    FORWARD(vkCmdDispatch)(command, x, y, z);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkCmdDraw(VkCommandBuffer command, uint32_t vertices, uint32_t instances,

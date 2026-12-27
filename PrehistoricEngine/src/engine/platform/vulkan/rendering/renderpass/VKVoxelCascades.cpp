@@ -22,14 +22,9 @@ namespace Prehistoric {
     }
 
     void VKVoxelCascades::Ensure(VKRenderer &renderer) {
+        const auto bytes = renderer.BeginVoxelCascades(schedule);
+        const auto &snapshot = schedule.published;
         const auto &options = renderer.GetVoxelSettings();
-        const auto center = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : renderer.voxelCenter;
-        const auto bytes = MakeVoxelCascades(snapshot, options.resolution, renderer.voxelCascadeCount,
-                                             {center.x, center.y, center.z}, renderer.voxelExtent,
-                                             options.directionalMips);
-        // Near bounds retain manual positioning and the existing scroll cache contract.
-        auto minimum = renderer.voxelCenter - Vector3f(renderer.voxelExtent / 2);
-        snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, renderer.voxelExtent};
         if (!buffer || buffer->getSize() != bytes) {
             CheckVulkan(vkDeviceWaitIdle(device->getDevice()), "vkDeviceWaitIdle");
             buffer = std::make_unique<VKBuffer>(device, bytes,
@@ -38,11 +33,6 @@ namespace Prehistoric {
                                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         }
-        schedule.Begin(snapshot, renderer.voxelIncremental && options.globalIllumination && !options.voxelSunShadows,
-                       renderer.voxelGeneration, options.globalIllumination ? options.traceDepth : 0);
-        renderer.voxelScheduled = schedule.selected;
-        renderer.voxelPublishedBytes = 0;
-        renderer.voxelCascadeBytes = bytes;
         owner.Voxels(options.resolution, true);
         for (unsigned i = 1; i < MaxVoxelCascades; ++i) {
             if (i < snapshot.meta[0] && !farGrids[i - 1]) {
@@ -71,13 +61,16 @@ namespace Prehistoric {
     }
 
     void VKVoxelCascades::Publish(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid,
-                                  unsigned work, unsigned geometry, bool light) {
+                                  const VoxelPublication &copy) {
+        const auto &snapshot = schedule.published;
         const auto &options = renderer.GetVoxelSettings();
         // Previous-frame feedback must read the old world bounds until every dispatch has finished.
         Barrier(cmd, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         vkCmdUpdateBuffer(cmd, buffer->getBuffer(), 0, sizeof(snapshot), &snapshot);
         for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-            if (!(work & (1u << i))) continue;
+            const bool occupancy = (copy.geometry & (1u << i)) != 0;
+            const bool light = (copy.lighting & (1u << i)) != 0;
+            if (!occupancy && !light) continue;
             auto &pass = Grid(nearGrid, i);
             const auto &grid = snapshot.grids[i];
             const auto pyramid = VoxelPyramid(grid[0]);
@@ -87,80 +80,41 @@ namespace Prehistoric {
                 {0, VkDeviceSize(grid[1]) * 4, pyramid * 4},
                 {VoxelRadianceOffset(grid[0]), VkDeviceSize(grid[2]) * 4, lightBytes}
             };
-            const bool occupancy = (geometry & (1u << i)) != 0;
             renderer.voxelPublishedBytes += (occupancy ? regions[0].size : 0) + (light ? regions[1].size : 0);
-            if (occupancy || light) {
-                vkCmdCopyBuffer(cmd, pass.Buffer(), buffer->getBuffer(), unsigned(occupancy) + unsigned(light),
-                                regions + (occupancy ? 0 : 1));
-            }
+            vkCmdCopyBuffer(cmd, pass.Buffer(), buffer->getBuffer(), unsigned(occupancy) + unsigned(light),
+                            regions + (occupancy ? 0 : 1));
         }
         Barrier(cmd, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     }
 
     unsigned VKVoxelCascades::Update(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid) {
-        const auto &options = renderer.GetVoxelSettings();
-        // VKVoxelView reads the active bounds from the renderer. Restore them even if a bake fails.
-        struct SavedBounds {
-            VKRenderer &renderer;
-            Vector3f center;
-            float width;
-
-            ~SavedBounds() {
-                renderer.voxelCenter = center;
-                renderer.voxelExtent = width;
-            }
-        } saved{renderer, renderer.voxelCenter, renderer.voxelExtent};
-
-        auto selectBounds = [&](unsigned index) {
-            const auto &bounds = snapshot.bounds[index];
-            renderer.voxelCenter = Vector3f(bounds[0], bounds[1], bounds[2]) + Vector3f(bounds[3] / 2);
-            renderer.voxelExtent = bounds[3];
-        };
-        unsigned changed = 0;
-        renderer.voxelCascadeUpdates = {};
-        for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-            if (!schedule.Active(i)) continue;
-            selectBounds(i);
-            renderer.voxelUpdate = {};
+        auto prepare = [&](unsigned i, const VoxelBounds &bounds) {
             auto &pass = Grid(nearGrid, i);
             if (schedule.reset || pass.cascadeSource != buffer->getBuffer()) pass.InvalidateLighting();
             pass.cascadeSource = buffer->getBuffer();
             pass.cascadeSourceBytes = buffer->getSize();
-            pass.Prepare(cmd, renderer, true);
-            if (pass.lightingChanged) changed |= 1u << i;
-            renderer.voxelCascadeUpdates[i] = renderer.voxelUpdate;
-        }
-        const unsigned work = schedule.Work(changed);
-        if (work) {
-            const bool feedback = schedule.warm && options.traceDepth > 1;
-            if (!schedule.warm) Publish(cmd, renderer, nearGrid, work, changed, false);
-            for (unsigned i = 0; options.globalIllumination && i < snapshot.meta[0]; ++i) {
-                if (!(work & (1u << i))) continue;
-                auto &pass = Grid(nearGrid, i);
-                selectBounds(i);
-                pass.InvalidateLighting();
-                pass.Prepare(cmd, renderer, true, true);
-            }
-            if (!feedback && options.globalIllumination) {
-                Publish(cmd, renderer, nearGrid, work, schedule.warm ? changed : 0, true);
-            }
+            return pass.Prepare(cmd, renderer, bounds, renderer.voxelCascadeUpdates[i]);
+        };
+        auto inject = [&](unsigned i, const VoxelBounds &bounds) {
+            Grid(nearGrid, i).Inject(cmd, renderer, bounds);
+        };
+        auto bounce = [&](unsigned i, int round, bool last) {
+            Grid(nearGrid, i).CascadeBounce(cmd, round, last);
+        };
+        auto publish = [&](const VoxelPublication &copy) {
+            Publish(cmd, renderer, nearGrid, copy);
+        };
+        auto measure = [&](auto propagate) {
             nearGrid.Mark(cmd, VKVoxelView::Bounces, false);
-            const int rounds = feedback ? 2 : options.traceDepth;
-            for (int bounce = 1; options.globalIllumination && bounce < rounds; ++bounce) {
-                for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
-                    if (!(work & (1u << i))) continue;
-                    auto &pass = Grid(nearGrid, i);
-                    pass.CascadeBounce(cmd, bounce, bounce + 1 == rounds);
-                }
-                Publish(cmd, renderer, nearGrid, work, feedback ? changed : 0, true);
-            }
+            propagate();
             nearGrid.Mark(cmd, VKVoxelView::Bounces, true);
-        }
-        return work;
+        };
+        return schedule.Execute(prepare, inject, bounce, publish, measure);
     }
 
     bool VKVoxelCascades::Record(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid) {
         const auto &options = renderer.GetVoxelSettings();
+        const auto &snapshot = schedule.published;
         nearGrid.StartTimings(cmd, renderer);
         nearGrid.Mark(cmd, VKVoxelView::CascadeUpdate, false);
         const unsigned work = Update(cmd, renderer, nearGrid);
