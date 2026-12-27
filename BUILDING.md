@@ -26,6 +26,25 @@ Pop-Location
 
 Select Play and a map. See [controls and design](FPSGame/docs/GAME_DESIGN.md) and the [game backlog](FPSGame/docs/BACKLOG.md). In PrehistoricEditor, open a game world from `FPSGame/res/world`, select **Play movement / practice** and press Escape to return to editing.
 
+### Simulation and frame timing
+
+The [application clock](PrehistoricEngine/src/engine/prehistoric/application/FrameClock.h) passes
+`1 / maxFPS` seconds to each layer for every complete update. The three applications
+configure 120 Hz. Partial ticks carry over between polls. Each poll admits up to
+100 ms of elapsed time, so a long stall can trigger at most 12 updates at 120 Hz.
+Minimising the window clears pending time. Losing focus pauses the game or ends the
+editor preview. Both use the same update interval for movement and practice timers.
+The character controller still steps Jolt at 120 Hz.
+
+The statistics panels show the interval between the last two completed frames in
+milliseconds. FPS counts completed frame intervals over a sample of at least one
+second. Both values start at zero and exclude time when rendering is suspended.
+
+The [clock tests](tests/unit/application/FrameClockTests.cpp) replay different polling
+patterns and update rates. Both FPS checks run the [same movement and reload sequence](tests/fps_timing.h)
+through the game and editor layers. Keep the smoke window focused until the check hides
+it to exercise focus loss.
+
 The optional integration checks require a graphics device and run from the game directory. FPSGameSmoke exercises movement, dynamic contacts, practice targets, misses, reload timing, impact limits, moving marks, map switching, resize and JSON round trips. FPSEditorSmoke checks shooting feedback, preview camera and transform restoration. WorldPersistenceSmoke checks rejected loads, resource counts, naming, sky restrictions and save failures using temporary copies of Foundry. To exercise the other backend, switch the active API in the game settings.
 
 ```powershell

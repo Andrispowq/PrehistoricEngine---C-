@@ -1,7 +1,7 @@
 #include "Includes.hpp"
 #include "Application.h"
 
-#include "prehistoric/core/events/ApplicationEvent.h"
+#include <thread>
 
 namespace Prehistoric {
     Application *Application::instance = nullptr;
@@ -27,9 +27,6 @@ namespace Prehistoric {
             PushOverlay(imGUILayer);
             imGUILayer->SetDarkThemeColors();
         }
-
-        frameTime = 1.0 / __FrameworkConfig.windowMaxFPS;
-        last_fps = __FrameworkConfig.windowMaxFPS;
     }
 
     Application::~Application() {
@@ -41,96 +38,74 @@ namespace Prehistoric {
     }
 
     void Application::Run() {
-        if (running)
-            return;
+        using namespace std::chrono_literals;
+        using Timer = std::chrono::steady_clock;
+        if (running) return;
 
+        auto *mainWindow = engineLayer->getRenderingEngine()->getWindow();
+        UpdateClock updates(__FrameworkConfig.windowMaxFPS, Timer::now());
+        const float step = updates.StepSeconds();
+        frameStats = {};
         running = true;
-
-        uint32_t frames = 0;
-        double frameCounter = 0;
-
-        long long lastTime = Time::getTimeFromStartNanoseconds();
-        double unprocessedTime = 0;
-
         while (running) {
-            bool render = false;
-
-            long long startTime = Time::getTimeFromStartNanoseconds();
-            long long passedTime = startTime - lastTime;
-            lastTime = startTime;
-
-            //This piece of code is put here so that whenever the window is iconified, the only code that runs is what is absolutely necessary
-            //The code before this check is necessary so that the elapsed time is not tracked, but updated (lastTime = startTime)*
+            if (mainWindow->ShouldClose()) {
+                Stop();
+                break;
+            }
             if (InputInstance.IsPause()) {
-                //Checks for updates, so that we can restore the window later
+                // Iconified windows still need events, but no simulation debt on restore.
                 InputInstance.Update();
-                engineLayer->getRenderingEngine()->getWindow()->Input();
-
-                //Makes sure that this loop only runs a 1000 times per second at most, avoiding unnecessary CPU load
-                using namespace std::chrono_literals;
+                mainWindow->Input();
                 std::this_thread::sleep_for(1ms);
-
+                updates.Reset(Timer::now());
+                frameStats = {};
                 continue;
             }
 
-            unprocessedTime += passedTime / NANOSECOND;
-            frameCounter += passedTime;
-
-            while (unprocessedTime > frameTime) {
-                render = true;
-                unprocessedTime -= frameTime;
-
-                if (engineLayer->getRenderingEngine()->getWindow()->ShouldClose()) {
-                    Stop();
-                    break;
-                }
-
+            const unsigned ticks = updates.Poll(Timer::now());
+            for (unsigned tick = 0; tick < ticks && running && !InputInstance.IsPause(); ++tick) {
                 for (auto it = layerStack.rbegin(); it != layerStack.rend(); ++it) {
-                    double passed = static_cast<double>(passedTime) / NANOSECOND;
-                    passed = std::min(passed, frameTime);
-                    (*it)->Update(static_cast<float>(passed));
+                    (*it)->Update(step);
                 }
+                if (mainWindow->ShouldClose()) Stop();
+            }
+            if (!running || InputInstance.IsPause()) continue;
 
-                if (frameCounter >= NANOSECOND) {
-                    last_fps = frames;
-                    last_frameTime = passedTime / NANOSECOND * 1000.0f;
-                    PR_LOG(CYAN, "FPS: %i\n", frames);
-                    PR_LOG(CYAN, "Delta time: %f ms\n", last_frameTime);
-                    frames = 0;
-                    frameCounter = 0;
-                }
+            // Editor panels can have focus in another platform window.
+            const bool hidden = !editorMode && InputInstance.IsPauseRendering();
+            if (hidden) frameStats = {};
+            if (!ticks || hidden) {
+                std::this_thread::sleep_for(1ms);
+                continue;
             }
 
-            // Editor panels may have focus in another platform window. Keep the
-            // scene/UI live while unfocused; iconification is handled above.
-            if (render && (editorMode || !InputInstance.IsPauseRendering())) {
-                engineLayer->BeginRendering();
-                auto *renderer = engineLayer->getRenderingEngine()->getRenderer();
-                const bool drawUI = imGUILayer && renderer->CanRenderFrame();
-                auto buildUI = [&]() {
-                    imGUILayer->Begin();
-                    for (auto it = layerStack.rbegin(); it != layerStack.rend(); ++it) {
-                        (*it)->ImGUIRender();
-                    }
-                    imGUILayer->End();
-                };
-                // Apply editor scene mutations before recording commands that reference scene assets.
-                if (drawUI && __FrameworkConfig.api == Vulkan) buildUI();
-
+            engineLayer->BeginRendering();
+            auto *renderer = engineLayer->getRenderingEngine()->getRenderer();
+            const bool frameReady = renderer->CanRenderFrame();
+            const bool drawUI = imGUILayer && frameReady;
+            auto buildUI = [&]() {
+                imGUILayer->Begin();
                 for (auto it = layerStack.rbegin(); it != layerStack.rend(); ++it) {
-                    (*it)->Render();
+                    (*it)->ImGUIRender();
                 }
-                if (drawUI && __FrameworkConfig.api == OpenGL) {
-                    buildUI();
-                    imGUILayer->Draw();
-                }
-                engineLayer->EndRendering();
-                if (drawUI) imGUILayer->RenderPlatformWindows();
+                imGUILayer->End();
+            };
+            // Apply editor scene mutations before recording commands that reference scene assets.
+            if (drawUI && __FrameworkConfig.api == Vulkan) buildUI();
 
-                frames++;
-            } else {
-                using namespace std::chrono_literals;
-                std::this_thread::sleep_for(1ms);
+            for (auto it = layerStack.rbegin(); it != layerStack.rend(); ++it) {
+                (*it)->Render();
+            }
+            if (drawUI && __FrameworkConfig.api == OpenGL) {
+                buildUI();
+                imGUILayer->Draw();
+            }
+            engineLayer->EndRendering();
+            if (drawUI) imGUILayer->RenderPlatformWindows();
+
+            if (frameReady && frameStats.Record(Timer::now())) {
+                PR_LOG(CYAN, "FPS: %i\n", frameStats.fps);
+                PR_LOG(CYAN, "Delta time: %f ms\n", frameStats.milliseconds);
             }
         }
     }

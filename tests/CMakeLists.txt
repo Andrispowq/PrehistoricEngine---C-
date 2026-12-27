@@ -12,6 +12,7 @@ include(Catch)
 
 function(add_math_tests target)
     add_executable(${target}
+            unit/application/FrameClockTests.cpp
             unit/math/MathTests.cpp
             unit/rendering/TemporalTests.cpp
             unit/rendering/VoxelCascadeTests.cpp

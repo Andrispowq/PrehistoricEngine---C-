@@ -4,7 +4,6 @@
 #include "prehistoric/application/Application.h"
 #include "prehistoric/core/node/movement/ScriptableCamera.h"
 
-#include <chrono>
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
@@ -16,10 +15,6 @@ namespace FPS
     namespace
     {
         RenderingEngine& Rendering() { return *Application::Get().getEngineLayer()->getRenderingEngine(); }
-        double TimeSeconds()
-        {
-            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        }
     }
 
     GameLayer::GameLayer() : Layer("FPS Game")
@@ -59,7 +54,6 @@ namespace FPS
         {
             FirstPersonControl::Capture(Rendering(), next == Screen::Playing);
             player->ResetMouse();
-            previous = TimeSeconds();
         }
         if (next == Screen::Paused) practice->sounds.Pause();
         if (next == Screen::Main || next == Screen::Maps)
@@ -71,8 +65,7 @@ namespace FPS
         screen = next;
     }
 
-    void GameLayer::Update(float)
-    {
+    void GameLayer::Update(float delta) {
         if (screen == Screen::Loading && !loadingDrawn) return;
         if (screen == Screen::Loading)
         {
@@ -103,9 +96,7 @@ namespace FPS
             return;
         }
         if (InputInstance.IsKeyPushed(PR_KEY_F3)) showPhysics = !showPhysics;
-        const double now = TimeSeconds();
-        Play(static_cast<float>(std::clamp(now - previous, 0.0, 0.1)));
-        previous = now;
+        Play(delta);
     }
 
     void GameLayer::Play(float elapsed)
@@ -125,11 +116,14 @@ namespace FPS
         practice->DrawHUD(center.x, center.y, diagnostics);
         const auto& state = practice->shooting;
         const int ammo = state.ammo, hits = state.hits, capacity = state.capacity;
-        const float reload = state.reload;
         const ImVec2 origin(viewport->Pos.x + 24, viewport->Pos.y + viewport->Size.y - 64);
         draw->AddRectFilled(origin, {origin.x + 350, origin.y + 42}, IM_COL32(9,19,25,215), 4);
         const auto status = scene->getName() + "     HITS  " + std::to_string(hits) + "     " +
-            (reload > 0 ? "RELOADING" : ammo ? std::to_string(ammo) + " / " + std::to_string(capacity) : "[R]  RELOAD");
+                            (state.reload > 0
+                                 ? "RELOADING"
+                                 : ammo
+                                       ? std::to_string(ammo) + " / " + std::to_string(capacity)
+                                       : "[R]  RELOAD");
         for (int i = 0; i < capacity; ++i)
             draw->AddRectFilled({origin.x+i*29,origin.y+40},{origin.x+i*29+26,origin.y+44},
                                 i < ammo ? IM_COL32(72,225,199,255) : IM_COL32(68,74,79,255));

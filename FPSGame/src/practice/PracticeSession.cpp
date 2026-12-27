@@ -15,8 +15,8 @@ namespace FPS
         for (auto timer : {&flash, &confirm, &empty}) *timer = std::max(0.f, *timer - dt);
         if (reload > 0)
         {
-            const float previous = reload;
-            reload = std::max(0.f, reload - dt);
+            const auto previous = reload;
+            reload = std::max(0.0, reload - dt);
             if (!reload)
             {
                 ammo = capacity;
@@ -240,7 +240,8 @@ namespace FPS
         if (shooting.reload > 0)
         {
             draw->AddRectFilled({x-45,y+32},{x+45,y+36},IM_COL32(20,25,30,225));
-            draw->AddRectFilled({x-45,y+32},{x+45-90*shooting.reload/shooting.duration,y+36},IM_COL32(90,255,190,255));
+            const float remaining = static_cast<float>(shooting.reload / shooting.duration);
+            draw->AddRectFilled({x - 45, y + 32}, {x + 45 - 90 * remaining, y + 36}, IM_COL32(90, 255, 190, 255));
         }
         if (debug)
         {

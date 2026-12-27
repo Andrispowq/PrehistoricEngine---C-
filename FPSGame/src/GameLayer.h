@@ -27,7 +27,6 @@ namespace FPS
         std::unique_ptr<Prehistoric::Scene> scene;
         std::unique_ptr<Prehistoric::FirstPersonControl> player;
         std::unique_ptr<PracticeSession> practice;
-        double previous = 0;
         float sensitivity = 0.002f, fov = 80;
         bool loadingDrawn = false;
         bool showPhysics = false;

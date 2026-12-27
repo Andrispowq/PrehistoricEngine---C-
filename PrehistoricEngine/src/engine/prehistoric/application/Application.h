@@ -1,6 +1,7 @@
 #ifndef APPLICATION_H
 #define APPLICATION_H
 
+#include "FrameClock.h"
 #include "prehistoric/core/events/Event.h"
 
 #include "prehistoric/core/layers/LayerStack.h"
@@ -41,8 +42,8 @@ namespace Prehistoric {
         CoreEngine *getEngineLayer() { return engineLayer; }
         ImGuiLayer *getImGuiLayer() { return imGUILayer; }
 
-        int getLastFPS() const { return last_fps; }
-        double getFrameTime() const { return last_frameTime; }
+        int getLastFPS() const { return frameStats.fps; }
+        double getFrameTime() const { return frameStats.milliseconds; }
 
         static Application &Get() { return *instance; }
 
@@ -50,9 +51,7 @@ namespace Prehistoric {
         bool editorMode, firstPersonMode;
         LayerStack layerStack;
         bool running = false;
-        double frameTime;
-        double last_frameTime;
-        int last_fps;
+        FrameStatistics frameStats;
 
         std::unique_ptr<Window> window;
 

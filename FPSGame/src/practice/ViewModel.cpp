@@ -38,7 +38,7 @@ namespace FPS
         const float breath = .003f * std::sin(2.4f*age);
         const float equip = 1 - Ease(age / .37f);
         const float kick = Ease(state.flash / .12f), dry = std::sin(state.empty * 17.4533f);
-        const float t = state.duration - state.reload;
+        const float t = static_cast<float>(state.duration - state.reload);
         const float tilt = Ease(t/.32f) * (1 - Ease((t-.76f)/.34f));
         const float travel = Ease((t-.17f)/.21f) * (1 - Ease((t-.68f)/.2f));
         const V movement(.012f*walk + .004f*swayX, breath + .007f*bob - .022f*landing - .009f*lift

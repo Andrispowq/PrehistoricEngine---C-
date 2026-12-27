@@ -2,6 +2,7 @@
 #include "GameLayer.h"
 #include <GLFW/glfw3.h>
 #include "fps_foundry.h"
+#include "fps_timing.h"
 #include "prehistoric/core/scene/world/WorldSerialiser.h"
 #include <imgui_internal.h>
 
@@ -30,11 +31,13 @@ namespace FPS
                 Check(controller.Advance(.16f, true, false) == Event::Empty, "empty");
                 Check(controller.Advance(.01f, true, true) == Event::Recharge, "reload priority");
                 int charges = 0, ready = 0;
+                const int reloadTicks = int(std::lround(hz * ShootingController::duration));
                 for (int i = 0; i < int(hz*1.2f); ++i)
                 {
                     auto event = controller.Advance(1/hz, false, false);
                     charges += event == Event::Charge;
                     ready += event == Event::Ready;
+                    Check((event == Event::Ready) == (i + 1 == reloadTicks), "reload deadline");
                 }
                 Check(charges == 1 && ready == 1 && controller.ammo == controller.capacity, "reload markers");
             }
@@ -73,8 +76,7 @@ namespace FPS
             ImGui::ActivateItem(menu->GetID("Enable VXGI"));
         }
 
-        void Update(float) override
-        {
+        void Update(float delta) override {
             // A background smoke window can lose focus while waiting for the next rendered frame.
             if (InputInstance.IsPauseRendering())
             {
@@ -97,6 +99,19 @@ namespace FPS
                 if (++map == 3)
                 {
                     game.Load("res/world/Foundry.json");
+                    game.Switch(Screen::Playing);
+                    CheckPracticeTiming(*game.player, *game.practice, delta, [&](float seconds) {
+                        game.Update(seconds);
+                        Check(game.screen == Screen::Playing, "game lost focus during timing test");
+                    });
+                    InputInstance.setPushedKeys({int(PR_KEY_ESCAPE)});
+                    game.Update(delta);
+                    InputInstance.setPushedKeys({});
+                    const auto remaining = game.practice->shooting.reload;
+                    game.Update(1.f);
+                    Check(game.screen == Screen::Paused && game.practice->shooting.reload == remaining,
+                          "reload advanced while paused");
+                    game.Load("res/world/Foundry.json");
                     game.Switch(Screen::Settings);
                 }
                 frames = 0;
@@ -113,6 +128,12 @@ namespace FPS
                 Check(window->getWidth() == 1024 && window->getHeight() == 640, "resize");
                 if (++index == 7)
                 {
+                    game.Switch(GameLayer::Screen::Playing);
+                    auto &gun = game.practice->shooting;
+                    gun.reload = .75f;
+                    LosePracticeFocus(*Application::Get().getEngineLayer()->getRenderingEngine());
+                    game.Update(delta);
+                    Check(game.screen == GameLayer::Screen::Paused && gun.reload == .75f, "focus loss did not pause");
                     std::cout << "FPS smoke passed" << std::endl;
                     Application::Get().Stop();
                 }

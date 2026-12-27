@@ -1,5 +1,6 @@
 #include "Prehistoric.h"
 #include "EditorLayer.h"
+#include "fps_timing.h"
 #include <imgui_internal.h>
 
 #include <iostream>
@@ -52,6 +53,11 @@ public:
 
     void Update(float delta) override
     {
+        if (delta != 1.f / __FrameworkConfig.windowMaxFPS) {
+            throw std::runtime_error("Layer received a polling interval of " + std::to_string(delta) + " seconds");
+        }
+        const auto limit = std::ceil(__FrameworkConfig.windowMaxFPS * .1);
+        if (++ticks > limit) throw std::runtime_error("Catch-up exceeded the permitted tick count");
         auto* engine = Application::Get().getEngineLayer();
         auto* rendering = engine->getRenderingEngine();
         auto* block = engine->getSceneRoot()->getChild("West loose block");
@@ -60,51 +66,68 @@ public:
         if (frames == 3 && !entered)
         {
             entered = true;
-            showPhysics = true;
             camera = rendering->getCamera();
             before = block->getWorldTransform().getPosition();
             ballBefore = ball->getWorldTransform().getPosition();
-            BeginPreview();
+            startPreview = true;
+            EditorLayer::Update(delta);
             if (!preview || rendering->getCamera() == camera) throw std::runtime_error("Preview failed to start");
-            for (int i = 0; i < 120; ++i) preview->World().Step(1.0f / 120, {}, false, false);
-            if (block->getWorldTransform().getPosition() == before || ball->getWorldTransform().getPosition() == ballBefore)
+            if (!practice) throw std::runtime_error("Missing practice session");
+            CheckPracticeTiming(*preview, *practice, delta, [&](float seconds) {
+                EditorLayer::Update(seconds);
+                if (!preview) throw std::runtime_error("Preview lost focus during timing test");
+            });
+            if (block->getWorldTransform().getPosition() == before || ball->getWorldTransform().getPosition() == ballBefore) {
                 throw std::runtime_error("Dynamic props did not move");
+            }
+            InputInstance.setPushedKeys({int(PR_KEY_F3)});
         }
         if (preview && frames < 8)
         {
-            if (!practice) throw std::runtime_error("Missing practice session");
-            InputInstance.setPushedButtons(frames == 3 ? std::vector<int>{int(PR_MOUSE_LEFT_BUTTON)} : std::vector<int>{});
-            preview->ResetMouse();
-            preview->Update(*rendering, .1f, .002f);
-            practice->Update(*scene, *rendering, preview->World(), .1f);
-            if (practice->shooting.hits != 1 || rendering->getRenderer()->presentation.foreground.empty() ||
-                rendering->getRenderer()->presentation.effects.empty())
+            EditorLayer::Update(delta);
+            if (!showPhysics) throw std::runtime_error("Physics overlay did not toggle exactly once");
+            if (!practice || practice->shooting.hits != 1 || rendering->getRenderer()->presentation.foreground.empty()
+                ||
+                rendering->getRenderer()->presentation.effects.empty()) {
                 throw std::runtime_error("Practice feedback missing");
+            }
         }
         if (frames >= 8 && preview)
         {
-            EndPreview();
-            if (practice || !rendering->getRenderer()->presentation.foreground.empty() ||
-                !rendering->getRenderer()->presentation.effects.empty())
+            InputInstance.setPushedKeys({int(PR_KEY_ESCAPE)});
+            EditorLayer::Update(delta);
+            InputInstance.setPushedKeys({});
+            if (preview || practice || !rendering->getRenderer()->presentation.foreground.empty() ||
+                !rendering->getRenderer()->presentation.effects.empty()) {
                 throw std::runtime_error("Practice feedback leaked");
+            }
             if (rendering->getCamera() != camera || block->getWorldTransform().getPosition() != before ||
-                ball->getWorldTransform().getPosition() != ballBefore)
+                ball->getWorldTransform().getPosition() != ballBefore) {
                 throw std::runtime_error("Preview failed to restore scene");
+            }
         }
         if (frames >= 12)
         {
+            BeginPreview();
+            if (!preview) throw std::runtime_error("Failed to restart preview");
+            LosePracticeFocus(*rendering);
+            EditorLayer::Update(delta);
+            if (preview || rendering->getCamera() != camera) throw std::runtime_error("Focus loss kept preview active");
             std::cout << "Editor movement preview passed" << std::endl;
             Application::Get().Stop();
         }
     }
 
-    void Render() override { ++frames; }
+    void Render() override {
+        ticks = 0;
+        ++frames;
+    }
 
 private:
     Camera* camera = nullptr;
     Vector3f before, ballBefore;
     bool entered = false;
-    int frames = 0;
+    int frames = 0, ticks = 0;
 };
 
 class PreviewApp final : public Application

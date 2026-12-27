@@ -17,7 +17,10 @@ namespace FPS
         static constexpr int capacity = 12;
         static constexpr float duration = 1.1f;
         int ammo = capacity, hits = 0;
-        float reload = 0, flash = 0, empty = 0, confirm = 0;
+        // Avoid losing a tick to rounding when the reload ends on a step boundary.
+        double reload = 0;
+        float flash = 0, empty = 0, confirm = 0;
+
         Event Advance(float dt, bool fire, bool refill);
     };
 

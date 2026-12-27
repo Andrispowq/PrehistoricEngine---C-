@@ -52,7 +52,6 @@ void EditorLayer::BeginPreview()
         rendering.getRenderer()->SetSelection(nullptr, std::nullopt);
         rendering.getRenderer()->ResetTemporalHistory();
         FirstPersonControl::Capture(rendering, true);
-        lastUpdate = std::chrono::steady_clock::now();
         previewError.clear();
     }
     catch (const std::exception& error)
@@ -90,11 +89,8 @@ void EditorLayer::Update(float delta) {
         return;
     }
     if (InputInstance.IsKeyPushed(PR_KEY_F3)) showPhysics = !showPhysics;
-    auto now = std::chrono::steady_clock::now();
-    const float elapsed = std::chrono::duration<float>(now - lastUpdate).count();
-    lastUpdate = now;
-    preview->Update(rendering, std::min(elapsed, 0.1f), 0.002f);
-    if (practice) practice->Update(*scene, rendering, preview->World(), std::min(elapsed, 0.1f));
+    preview->Update(rendering, delta, 0.002f);
+    if (practice) practice->Update(*scene, rendering, preview->World(), delta);
 }
 
 void EditorLayer::DrawPreview()
@@ -259,7 +255,7 @@ void EditorLayer::ImGUIRender() {
     ImGui::Text("Indices: %zu", stats.indexCount);
 
     ImGui::Text("Frames per second: %d", Prehistoric::Application::Get().getLastFPS());
-    ImGui::Text("Frame time: %f", Prehistoric::Application::Get().getFrameTime());
+    ImGui::Text("%.2f ms/frame", Prehistoric::Application::Get().getFrameTime());
 
     ImGui::End();
 
