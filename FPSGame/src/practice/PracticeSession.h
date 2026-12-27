@@ -34,7 +34,8 @@ namespace FPS
     class PracticeSession
     {
     public:
-        static void CheckResources(bool vulkan);
+        static void CheckResources();
+
         explicit PracticeSession(Prehistoric::PlayerSpawn& spawn, bool editor = false);
         void Update(Prehistoric::Scene& scene, Prehistoric::RenderingEngine& rendering,
                     Prehistoric::CharacterWorld& world, float dt);

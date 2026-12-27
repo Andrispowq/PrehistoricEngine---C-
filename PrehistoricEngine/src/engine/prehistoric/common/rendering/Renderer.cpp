@@ -16,21 +16,53 @@
 #include "prehistoric/application/Application.h"
 
 namespace Prehistoric {
+    bool Renderer::SetVoxelSettings(const VoxelSettings &settings) {
+        if (!voxelSettings.Apply(settings, [this](const VoxelSettings &grid) { return SupportsVoxelGrid(grid); })) {
+            return false;
+        }
+        ResetTemporalHistory();
+        return true;
+    }
+
+    bool Renderer::SetVoxelGI(bool enabled) {
+        auto settings = voxelSettings;
+        settings.globalIllumination = enabled;
+        return SetVoxelSettings(settings);
+    }
+
+    bool Renderer::SupportsVoxelGI() const {
+        if (voxelSettings.globalIllumination) return true;
+        auto settings = voxelSettings;
+        settings.globalIllumination = true;
+        settings.resolution = VoxelResolutions[0];
+        return SupportsVoxelGrid(settings);
+    }
+
     void Renderer::SetVoxelPreset(int preset) {
-        voxelPreset = std::clamp(preset, 0, 3);
+        voxelPreset = std::clamp(preset, 0, int(std::size(voxelPresets)) - 1);
         static constexpr float widths[] = {256, 32, 48, 128};
+        static_assert(std::size(widths) == std::size(voxelPresets));
         voxelIncremental = voxelHardwareFilter = voxelPreset != 0;
         voxelCascadeCount = voxelPreset >= 2 ? MaxVoxelCascades : 4;
         voxelDebugCascade = 0;
         voxelFollowCamera = true;
         ++voxelGeneration;
-        SetVoxelVolume(camera->getPosition(), widths[voxelPreset]);
-        ConfigureVoxelGrid(voxelPreset == 1 || voxelPreset == 2 ? 64 : 128, voxelPreset ? 2 : 4);
+        SetVoxelVolume(camera->getPosition(), widths[voxelPreset], false);
+        voxelSettings.resolution = voxelPreset == 1 || voxelPreset == 2 ? 64 : 128;
+        voxelSettings.traceDepth = voxelPreset ? 2 : 4;
+        voxelSettings.halfResolution = voxelSettings.directionalMips = true;
         ResetTemporalHistory();
     }
 
-    void Renderer::DisableVoxelGrid(bool &view, bool &illumination, bool &shadows) {
-        view = illumination = shadows = false;
+    void Renderer::PrepareVoxelGrid() {
+        const auto supports = [this](const VoxelSettings &grid) { return SupportsVoxelGrid(grid); };
+        if (!voxelSettings.Active() || voxelSettings.FitResolution(supports)) {
+            UpdateVoxelFollow(unsigned(voxelSettings.resolution));
+            return;
+        }
+
+        voxelSettings.debugView = voxelSettings.globalIllumination = voxelSettings.voxelSunShadows = false;
+        ResetTemporalHistory();
         voxelCascadeBytes = voxelPublishedBytes = 0;
         voxelScheduled = 0;
         voxelFilterActive = false;

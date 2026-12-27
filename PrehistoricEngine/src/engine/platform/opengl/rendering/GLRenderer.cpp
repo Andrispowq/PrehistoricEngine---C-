@@ -157,24 +157,34 @@ namespace Prehistoric {
             ResetTemporalHistory();
     }
 
+    bool GLRenderer::SupportsVoxelGrid(const VoxelSettings &settings) const {
+        return voxelPass && voxelPass->SupportsVoxelGrid(settings);
+    }
+
+    Renderer::VoxelTimings GLRenderer::GetVoxelTimings() const {
+        using Stage = GLVoxelRendererPass::GpuStage;
+        return {
+            {
+                {"Occluder bake", voxelPass->GetGpuMilliseconds(Stage::Occluders)},
+                {"Radiance injection", voxelPass->GetGpuMilliseconds(Stage::Injection)},
+                {"Bounce propagation", voxelPass->GetGpuMilliseconds(Stage::Propagation)},
+                {"Final radiance mips", voxelPass->GetGpuMilliseconds(Stage::RadianceMips)},
+                {"Cone tracing", voxelPass->GetGpuMilliseconds(Stage::Trace)},
+                {"Filter and composite", voxelPass->GetGpuMilliseconds(Stage::Composite)},
+                {"Screen reflections", voxelPass->GetGpuMilliseconds(Stage::ScreenReflections)},
+                {"Cascade texture upload", voxelPass->GetGpuMilliseconds(Stage::FilterUpload)},
+                {"Cascade update (includes bounces)", voxelPass->GetGpuMilliseconds(Stage::CascadeUpdate)}
+            }
+        };
+    }
+
     void GLRenderer::PrepareVoxelGrid() {
-        auto &settings = voxelPass->GetSettings();
-        if (!settings.debugView && !settings.globalIllumination && !settings.voxelSunShadows) return;
-        const int requested = std::clamp(settings.resolutionIndex, 0, int(std::size(VoxelResolutions)) - 1);
-        const int index = SelectVoxelResolutionIndex(VoxelResolutions[requested], [this](int size) {
-            return voxelPass->SupportsVoxelResolution(size);
-        });
-        if (index < 0) {
-            settings.resolutionIndex = 0;
-            DisableVoxelGrid(settings.debugView, settings.globalIllumination, settings.voxelSunShadows);
-            return;
-        }
-        settings.resolutionIndex = index;
-        UpdateVoxelFollow(VoxelResolutions[index]);
+        if (!voxelSettings.Active()) return;
+        Renderer::PrepareVoxelGrid();
+        if (!voxelSettings.Active()) voxelSettings.resolution = VoxelResolutions[0];
     }
 
     void GLRenderer::RenderScene() {
-        const auto &voxelSettings = voxelPass->GetSettings();
         voxelPass->Render();
         if (voxelSettings.debugView && voxelPass->IsReady()) return;
 
@@ -211,14 +221,13 @@ namespace Prehistoric {
 
     void GLRenderer::RenderHDR() {
         using Lighting = GLVoxelRendererPass::CompositeLighting;
-        const auto &voxel = voxelPass->GetSettings();
-        if (voxelPass->IsReady() && voxel.debugView) {
+        if (voxelPass->IsReady() && voxelSettings.debugView) {
             voxelPass->Composite(getOutputTexture());
             return;
         }
 
         auto *colour = mainPass->getColourImage().pointer;
-        const bool diffuseGI = voxelPass->IsReady() && voxel.globalIllumination;
+        const bool diffuseGI = voxelPass->IsReady() && voxelSettings.globalIllumination;
         if (screenSpaceReflections) {
             // Snapshot the diffusely lit scene before writing any screen-space reflections.
             if (diffuseGI) voxelPass->Composite(colour, Lighting::DiffuseOnly);

@@ -21,7 +21,6 @@ namespace FPS
         void Switch(Screen next);
         void Play(float elapsed);
         void DrawHUD();
-        static bool* VoxelGISetting();
 
         Screen screen = Screen::Main, settingsParent = Screen::Main;
         std::string pending, error;

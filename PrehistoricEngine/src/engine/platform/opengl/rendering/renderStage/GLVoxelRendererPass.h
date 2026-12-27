@@ -3,27 +3,11 @@
 
 #include "prehistoric/common/rendering/renderStage/RenderStage.h"
 #include "platform/opengl/rendering/shaders/GLShader.h"
-#include "prehistoric/common/rendering/VoxelCascades.h"
+#include "prehistoric/common/rendering/VoxelSettings.h"
 
 namespace Prehistoric {
     class GLVoxelRendererPass : public RenderStage {
     public:
-        struct Settings {
-            bool debugView = false;
-            bool globalIllumination = false;
-            bool voxelSunShadows = false;
-            bool halfResolution = false;
-            int resolutionIndex = 1;
-            Vector3f center = Vector3f(0);
-            float extent = 256.0f;
-            float giStrength = 1.0f;
-            int traceDepth = 1;
-            bool directionalMips = false;
-        };
-
-        static constexpr auto &Resolutions = VoxelResolutions;
-        static constexpr int MaxTraceDepth = 5;
-
         enum class GpuStage { Occluders, Injection, Propagation, RadianceMips, Trace, Composite,
                               ScreenReflections, FilterUpload, CascadeUpdate, Count };
 
@@ -46,9 +30,17 @@ namespace Prehistoric {
 
         bool IsSupported() const { return GLAD_GL_VERSION_4_5; }
         bool IsReady() const { return ready; }
-        Settings &GetSettings() { return settings; }
 
-        bool SupportsVoxelResolution(int size) const;
+        Vector4f GetVolume() const {
+            return Vector4f(volumeCenter, volumeWidth);
+        }
+
+        void SetVolume(const Vector3f &center, float width) {
+            volumeCenter = center;
+            volumeWidth = std::max(1.0f, width);
+        }
+
+        bool SupportsVoxelGrid(const VoxelSettings &candidate) const;
 
         bool HasOccluders() const { return usesOccluders; }
         GLuint GetOccluderTexture() const { return debugVolume; }
@@ -105,7 +97,9 @@ namespace Prehistoric {
         struct BakeCache;
         std::unique_ptr<BakeCache> cache;
 
-        Settings settings;
+        const VoxelSettings &settings;
+        Vector3f volumeCenter{0.0f};
+        float volumeWidth = 256.0f;
         bool initialisationAttempted = false;
         bool ready = false;
         bool usesOccluders = false;

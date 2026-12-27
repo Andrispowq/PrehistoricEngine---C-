@@ -1,7 +1,6 @@
 #include "Prehistoric.h"
 #include "platform/opengl/rendering/GLRenderer.h"
 #include "platform/opengl/texture/GLTexture.h"
-#include "platform/vulkan/rendering/VKRenderer.h"
 #include "prehistoric/core/node/movement/ScriptableCamera.h"
 
 #include <chrono>
@@ -19,25 +18,21 @@ public:
     {
         auto* renderer = Application::Get().getEngineLayer()->getRenderingEngine()->getRenderer();
         auto* camera = renderer->getCamera();
-        auto* vk = dynamic_cast<VKRenderer*>(renderer);
-        auto* gl = vk ? nullptr : static_cast<GLRenderer*>(renderer)->getVoxelPass();
+        auto *backend = dynamic_cast<GLRenderer *>(renderer);
+        auto *gl = backend ? backend->getVoxelPass() : nullptr;
         auto now = std::chrono::steady_clock::now();
         if (frame == 0)
         {
             start = camera->getPosition();
             renderer->setBloomEnabled(false);
-            if (vk) vk->voxelGI = true;
-            else
-            {
-                auto& settings = gl->GetSettings();
-                settings.globalIllumination = settings.directionalMips = settings.halfResolution = true;
-                settings.traceDepth = 4;
-                if (std::getenv("VOXEL_COUNTS"))
-                {
-                    glCreateBuffers(1, &sampleCounter);
-                    glNamedBufferData(sampleCounter, sizeof(counts), counts.data(), GL_STREAM_READ);
-                    gl->SetSampleCounter(sampleCounter);
-                }
+            auto settings = renderer->GetVoxelSettings();
+            settings.globalIllumination = settings.directionalMips = settings.halfResolution = true;
+            settings.traceDepth = 4;
+            renderer->SetVoxelSettings(settings);
+            if (gl && std::getenv("VOXEL_COUNTS")) {
+                glCreateBuffers(1, &sampleCounter);
+                glNamedBufferData(sampleCounter, sizeof(counts), counts.data(), GL_STREAM_READ);
+                gl->SetSampleCounter(sampleCounter);
             }
             if (const char* preset = std::getenv("VOXEL_PRESET")) renderer->SetVoxelPreset(std::atoi(preset));
             if (std::getenv("VOXEL_BUFFER")) renderer->voxelHardwareFilter = false;
@@ -46,14 +41,12 @@ public:
         else
         {
             std::cout << "VXFRAME " << frame << " " << std::chrono::duration<double, std::milli>(now-last).count();
-            using Stage = GLVoxelRendererPass::GpuStage;
-            static_assert(int(Stage::Count) == VKVoxelView::TimingCount);
-            for (int stage = 0; stage < VKVoxelView::TimingCount; ++stage)
-            {
-                if (stage == VKVoxelView::Receivers)
+            const auto timings = renderer->GetVoxelTimings();
+            for (size_t stage = 0; stage < timings.size(); ++stage) {
+                if (stage == Renderer::VoxelLightingStages) {
                     std::cout << " " << renderer->voxelPublishedBytes << " " << renderer->voxelFilterActive;
-                std::cout << " " << (vk ? vk->voxelMilliseconds[stage] :
-                    gl->GetGpuMilliseconds(static_cast<Stage>(stage)));
+                }
+                std::cout << " " << timings[stage].milliseconds;
             }
             std::cout << " " << renderer->voxelCascadeBytes << std::endl;
             if (sampleCounter)

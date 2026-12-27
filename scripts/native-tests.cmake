@@ -47,6 +47,7 @@ if (PREHISTORIC_DESKTOP_TESTS)
     add_desktop_test(PrehistoricEditorWorlds temporal_render_smoke.py
             --app PrehistoricEditor --world-suite --width 960 --height 540)
     foreach (app IN ITEMS Prehistoric PrehistoricEditor)
+        add_desktop_test(${app}RenderControls temporal_render_smoke.py --app ${app} --render-controls)
         add_desktop_test(${app}VoxelScroll temporal_render_smoke.py --app ${app} --voxel-scroll)
     endforeach ()
 endif ()

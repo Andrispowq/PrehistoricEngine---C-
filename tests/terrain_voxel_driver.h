@@ -30,21 +30,12 @@ public:
             renderer->voxelFollowCamera = false;
             renderer->terrainReceivesGI = scene->terrainReceivesGI = true;
             renderer->screenSpaceReflections = false;
-            if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) {
-                vk->voxelGI = true;
-                vk->voxelResolution = 64;
-                vk->voxelExtent = 32;
-                vk->voxelCenter = Vector3f(0);
-                vk->voxelBounces = 1;
-            }
-            if (auto *gl = dynamic_cast<GLRenderer *>(renderer)) {
-                auto &s = gl->getVoxelPass()->GetSettings();
-                s.globalIllumination = true;
-                s.resolutionIndex = 0;
-                s.extent = 32;
-                s.center = Vector3f(0);
-                s.traceDepth = 1;
-            }
+            renderer->SetVoxelVolume(Vector3f(0), 32);
+            auto settings = renderer->GetVoxelSettings();
+            settings.globalIllumination = true;
+            settings.resolution = 64;
+            settings.traceDepth = 1;
+            renderer->SetVoxelSettings(settings);
             TerrainConfig cfg = __TerrainConfig;
             cfg.scaleXZ = 24;
             cfg.scaleY = 8;
@@ -110,9 +101,7 @@ public:
             if (Read(*renderer) != baked) throw std::runtime_error("Water animation changed voxel coverage");
             water->SetSimulationTime(float(frame));
             if (frame == 28) {
-                if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) vk->voxelGI = false;
-                if (auto *gl = dynamic_cast<GLRenderer *>(renderer))
-                    gl->getVoxelPass()->GetSettings().globalIllumination = false;
+                renderer->SetVoxelGI(false);
             }
         }
         if (water && frame == 32) Finish();

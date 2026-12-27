@@ -4,8 +4,6 @@
 #include "prehistoric/core/node/component/physics/WorldComponents.h"
 
 #include "prehistoric/application/Application.h"
-#include "platform/opengl/rendering/GLRenderer.h"
-#include "platform/vulkan/rendering/VKRenderer.h"
 
 #include "imgui.h"
 #include "prehistoric/core/ImGUI/ImGUILayer.h"
@@ -45,7 +43,7 @@ void EditorLayer::BeginPreview()
         auto& spawn = controller->World().Spawn();
         if (spawn.firstPerson)
         {
-            FPS::PracticeSession::CheckResources(dynamic_cast<VKRenderer*>(rendering.getRenderer()) != nullptr);
+            FPS::PracticeSession::CheckResources();
             practice = std::make_unique<FPS::PracticeSession>(spawn, true);
         }
         preview = std::move(controller);
@@ -462,59 +460,49 @@ void EditorLayer::DrawLightingSettings(Prehistoric::Renderer &renderer) {
 }
 
 void EditorLayer::DrawVoxelSettings(Prehistoric::Renderer &renderer) {
-    auto *gl = dynamic_cast<Prehistoric::GLRenderer *>(&renderer);
-    auto *vk = dynamic_cast<Prehistoric::VKRenderer *>(&renderer);
-    auto *pass = gl ? gl->getVoxelPass() : nullptr;
-    if (vk || (pass && pass->IsSupported())) {
-        using VoxelPass = Prehistoric::GLVoxelRendererPass;
-        auto *settings = pass ? &pass->GetSettings() : nullptr;
-        auto &gi = vk ? vk->voxelGI : settings->globalIllumination;
-        auto &width = vk ? vk->voxelExtent : settings->extent;
-        auto &center = vk ? vk->voxelCenter : settings->center;
-        ImGui::Checkbox("Voxel GI (G)", &gi);
-        if (ImGui::Checkbox("Follow camera (snapped)", &renderer.voxelFollowCamera)) renderer.ResetTemporalHistory();
-        if (ImGui::Checkbox("Terrain receives GI", &scene->terrainReceivesGI)) {
-            renderer.terrainReceivesGI = scene->terrainReceivesGI;
-            renderer.ResetTemporalHistory();
-        }
-        if (ImGui::Checkbox("Voxelise terrain (T)", &scene->voxeliseTerrain)) {
-            renderer.voxeliseTerrain = scene->voxeliseTerrain;
-            renderer.ResetTemporalHistory();
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(
-                "Include terrain in voxel shadows and GI. Terrain receives GI independently of this setting.");
-        ImGui::Checkbox("Half-Resolution GI (H)", vk ? &vk->voxelHalfResolution : &settings->halfResolution);
-        ImGui::Checkbox("Directional Voxel Mips (M)", vk ? &vk->voxelDirectional : &settings->directionalMips);
-        ImGui::Checkbox("Voxel Sun Shadows (J)", vk ? &vk->voxelSunShadows : &settings->voxelSunShadows);
-        int resolution = vk ? vk->voxelResolution : VoxelPass::Resolutions[settings->resolutionIndex];
-        const auto label = [](int size) { return std::to_string(size) + " cubed"; };
-        if (ImGui::BeginCombo("Voxel Resolution (B)", label(resolution).c_str())) {
-            for (int i = 0; i < static_cast<int>(std::size(VoxelPass::Resolutions)); ++i) {
-                const int size = VoxelPass::Resolutions[i];
-                const bool available = vk ? vk->SupportsVoxelResolution(size) : pass->SupportsVoxelResolution(size);
-                if (ImGui::Selectable(label(size).c_str(), size == resolution,
-                                      available ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
-                    resolution = size;
-                    if (vk) vk->voxelResolution = size;
-                    else settings->resolutionIndex = i;
-                }
-                if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    ImGui::SetTooltip("Grid exceeds the GPU budget for the current voxel settings.");
-                }
-            }
-            ImGui::EndCombo();
-        }
-        if (ImGui::DragFloat3("Volume Center", &center.x, 1.0f)) renderer.voxelFollowCamera = false;
-        ImGui::DragFloat("Volume Width", &width, 1.0f, 1.0f, 100000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderFloat("GI Strength", vk ? &vk->voxelStrength : &settings->giStrength, 0.0f, 4.0f);
-        ImGui::SliderInt("GI Trace Depth ([ / ])", vk ? &vk->voxelBounces : &settings->traceDepth, 1,
-                         VoxelPass::MaxTraceDepth, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Text("Voxel size %.2f", width / resolution);
-        Prehistoric::ImGuiLayer::DrawVoxelCascades(renderer, unsigned(resolution));
-    } else {
+    using namespace Prehistoric;
+    if (!renderer.SupportsVoxelGI()) {
         ImGui::TextDisabled("Voxel GI is unavailable on this device.");
+        return;
     }
+
+    auto settings = renderer.GetVoxelSettings();
+    ImGui::Checkbox("Voxel GI (G)", &settings.globalIllumination);
+    ImGuiLayer::DrawVoxelFollow(renderer, scene.get());
+    if (ImGui::Checkbox("Voxelise terrain (T)", &scene->voxeliseTerrain)) {
+        renderer.voxeliseTerrain = scene->voxeliseTerrain;
+        renderer.ResetTemporalHistory();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Include terrain in voxel shadows and GI. Terrain receives GI independently of this setting.");
+    }
+    ImGui::Checkbox("Half-Resolution GI (H)", &settings.halfResolution);
+    ImGui::Checkbox("Directional Voxel Mips (M)", &settings.directionalMips);
+    ImGui::Checkbox("Voxel Sun Shadows (J)", &settings.voxelSunShadows);
+    const auto label = [](int size) { return std::to_string(size) + " cubed"; };
+    if (ImGui::BeginCombo("Voxel Resolution (B)", label(settings.resolution).c_str())) {
+        for (int size: VoxelResolutions) {
+            auto candidate = settings;
+            candidate.resolution = size;
+            const bool available = renderer.SupportsVoxelGrid(candidate);
+            if (ImGui::Selectable(label(size).c_str(), size == settings.resolution,
+                                  available ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
+                settings.resolution = size;
+            }
+            if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Grid exceeds the GPU budget for the current voxel settings.");
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGuiLayer::DrawVoxelVolume(renderer, "Volume Center", "Volume Width");
+    ImGui::SliderFloat("GI Strength", &settings.giStrength, 0.0f, 4.0f);
+    ImGui::SliderInt("GI Trace Depth ([ / ])", &settings.traceDepth, 1, VoxelSettings::MaxTraceDepth,
+                     "%d", ImGuiSliderFlags_AlwaysClamp);
+    renderer.SetVoxelSettings(settings);
+    ImGui::Text("Voxel size %.2f", renderer.GetVoxelVolume().w / renderer.GetVoxelSettings().resolution);
+    ImGuiLayer::DrawVoxelCascades(renderer);
 }
 
 void EditorLayer::DrawEnvironmentSettings(Prehistoric::Renderer &renderer) {
@@ -551,30 +539,17 @@ void EditorLayer::DrawDiagnostics(Prehistoric::Renderer &renderer) {
         ImGui::Text("Temporal targets: %.1f MiB", renderer.temporalBytes / (1024.0 * 1024.0));
         ImGui::TreePop();
     }
-    auto *gl = dynamic_cast<Prehistoric::GLRenderer *>(&renderer);
-    auto *vk = dynamic_cast<Prehistoric::VKRenderer *>(&renderer);
-    auto *pass = gl ? gl->getVoxelPass() : nullptr;
-    if (vk || (pass && pass->IsSupported())) {
-        using VoxelPass = Prehistoric::GLVoxelRendererPass;
-        auto *settings = pass ? &pass->GetSettings() : nullptr;
-        const bool gi = vk ? vk->voxelGI : settings->globalIllumination;
-        ImGui::Separator();
-        ImGui::Checkbox("Voxel View (V)", vk ? &vk->voxelView : &settings->debugView);
-        if (gi && ImGui::TreeNode("Voxel GPU Timings")) {
-            const char *labels[] = {
-                vk ? "Geometry bake" : "Occluder bake",
-                vk ? "Occlusion and injection" : "Radiance injection", "Bounce propagation",
-                "Final radiance mips", "Cone tracing",
-                vk ? "Main shading and GI composite" : "Filter and composite"
-            };
-            for (unsigned i = 0; i < std::size(labels); ++i) {
-                const double ms = vk
-                                      ? vk->voxelMilliseconds[i]
-                                      : pass->GetGpuMilliseconds(static_cast<VoxelPass::GpuStage>(i));
-                if (ms >= 0) ImGui::Text("%s  %.2f ms", labels[i], ms);
-            }
-            ImGui::TreePop();
+    if (!renderer.SupportsVoxelGI()) return;
+    ImGui::Separator();
+    auto settings = renderer.GetVoxelSettings();
+    if (ImGui::Checkbox("Voxel View (V)", &settings.debugView)) renderer.SetVoxelSettings(settings);
+    if (settings.globalIllumination && ImGui::TreeNode("Voxel GPU Timings")) {
+        const auto timings = renderer.GetVoxelTimings();
+        for (size_t i = 0; i < Prehistoric::Renderer::VoxelLightingStages; ++i) {
+            const auto &timing = timings[i];
+            if (timing.milliseconds >= 0) ImGui::Text("%s  %.2f ms", timing.label, timing.milliseconds);
         }
+        ImGui::TreePop();
     }
 }
 

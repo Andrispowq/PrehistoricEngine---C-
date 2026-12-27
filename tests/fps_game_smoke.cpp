@@ -65,9 +65,9 @@ namespace FPS
                 return;
             }
             if (frames != 2 || (index != 0 && index != 4)) return;
-            auto* enabled = game.VoxelGISetting();
-            if (!enabled) return;
-            Check(*enabled == (index == 4), "VXGI before toggle");
+            const auto *renderer = Application::Get().getEngineLayer()->getRenderingEngine()->getRenderer();
+            if (!renderer->SupportsVoxelGI()) return;
+            Check(renderer->GetVoxelSettings().globalIllumination == (index == 4), "VXGI before toggle");
             auto* menu = ImGui::FindWindowByName("FPS Game");
             Check(menu != nullptr, "settings window");
             ImGui::ActivateItem(menu->GetID("Enable VXGI"));
@@ -118,10 +118,11 @@ namespace FPS
                 }
                 return;
             }
-            if (auto* enabled = game.VoxelGISetting())
-            {
-                Check(*enabled == (index != 4), "VXGI toggle and map persistence");
-                std::cout << "VXGI " << (*enabled ? "on" : "off") << std::endl;
+            const auto *renderer = Application::Get().getEngineLayer()->getRenderingEngine()->getRenderer();
+            if (renderer->SupportsVoxelGI()) {
+                const bool enabled = renderer->GetVoxelSettings().globalIllumination;
+                Check(enabled == (index != 4), "VXGI toggle and map persistence");
+                std::cout << "VXGI " << (enabled ? "on" : "off") << std::endl;
             }
             else std::cout << "VXGI unavailable" << std::endl;
             if (index == 3)

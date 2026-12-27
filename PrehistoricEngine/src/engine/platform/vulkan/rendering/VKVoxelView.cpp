@@ -488,13 +488,14 @@ namespace Prehistoric {
             previousTerrains = std::move(terrains);
         }
         if (!lighting) return;
+        const auto &options = renderer.GetVoxelSettings();
         const auto &sun = renderer.GetShadows().GetUniforms();
         Vec4 direction{}, radiance{};
         std::copy_n(sun.direction, 4, direction.begin());
         std::copy_n(sun.radiance, 4, radiance.begin());
         std::vector<std::pair<VkBuffer, std::array<float, 16> > > casters;
         const bool sunActive = radiance[0] > 0 || radiance[1] > 0 || radiance[2] > 0;
-        if (!renderer.voxelSunShadows && sunActive) {
+        if (!options.voxelSunShadows && sunActive) {
             for (const auto &[pipeline, batches]: renderer.getModelsTransparency()) {
                 auto *graphics = static_cast<VKGraphicsPipeline *>(pipeline);
                 if (graphics->getTopology() != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
@@ -511,11 +512,11 @@ namespace Prehistoric {
             }
         }
         const auto sky = renderer.getEnvironmentLighting()->getEnvironment();
-        int depth = renderer.voxelGI ? renderer.voxelBounces : 0;
+        int depth = options.globalIllumination ? options.traceDepth : 0;
         if (!geometryChanged && sky.imageView == previousEnvironment && depth == previousBounces && casters ==
             previousCasters &&
-            renderer.voxelSunShadows == previousVoxelShadows && direction == previousDirection &&
-            radiance == previousSun && renderer.voxelDirectional == previousDirectional)
+            options.voxelSunShadows == previousVoxelShadows && direction == previousDirection &&
+            radiance == previousSun && options.directionalMips == previousDirectional)
             return;
         lightingChanged = true;
         previousEnvironment = sky.imageView;
@@ -523,10 +524,10 @@ namespace Prehistoric {
         previousSun = radiance;
         previousBounces = depth;
         previousCasters = std::move(casters);
-        previousVoxelShadows = renderer.voxelSunShadows;
+        previousVoxelShadows = options.voxelSunShadows;
         Mark(cmd, Injection, false);
         const auto light = renderer.GetShadows().RecordVoxelShadow(renderer, cmd, renderer.voxelCenter, width,
-                                                                   depth > 0 && sunActive && !renderer.voxelSunShadows);
+                                                                   depth > 0 && sunActive && !options.voxelSunShadows);
         const auto lightFromCell =
                 light * Matrix4f::Translation(min) * Matrix4f::Scaling(Vector3f(width / float(resolution)));
         auto shadow = renderer.GetShadows().VoxelDepth();
@@ -540,7 +541,7 @@ namespace Prehistoric {
         inputs[2].dstSet = viewInputs;
         inputs[2].pImageInfo = &sky;
         if (!globalInjection) vkUpdateDescriptorSets(device, std::size(inputs), inputs, 0, nullptr);
-        previousDirectional = renderer.voxelDirectional;
+        previousDirectional = options.directionalMips;
         if (cascadeSource &&boundCascadeSource 
         !=
         cascadeSource

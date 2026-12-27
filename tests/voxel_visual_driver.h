@@ -12,11 +12,7 @@ public:
     void ImGUIRender() override {
         using namespace Prehistoric;
         auto *renderer = Application::Get().getEngineLayer()->getRenderingEngine()->getRenderer();
-        auto *vk = dynamic_cast<VKRenderer *>(renderer);
-        auto *gl = dynamic_cast<GLRenderer *>(renderer);
-        auto *settings = gl ? &gl->getVoxelPass()->GetSettings() : nullptr;
-        auto &gi = vk ? vk->voxelGI : settings->globalIllumination;
-        auto &view = vk ? vk->voxelView : settings->debugView;
+        auto settings = renderer->GetVoxelSettings();
         ++frame;
         if (frame == 1) {
             if (const char *width = std::getenv("PREHISTORIC_TEST_VOXEL_WIDTH")) {
@@ -30,10 +26,14 @@ public:
             renderer->screenSpaceReflections = false;
             renderer->ambientOcclusion.enabled = false;
             renderer->setBloomEnabled(false);
-            gi = view = false;
+            settings.globalIllumination = settings.debugView = false;
+            renderer->SetVoxelSettings(settings);
         }
-        if (frame == 6) gi = true;
-        if (frame == 14) view = true;
+        if (frame == 6) renderer->SetVoxelGI(true);
+        if (frame == 14) {
+            settings.debugView = true;
+            renderer->SetVoxelSettings(settings);
+        }
         if (frame == 22) {
             std::fprintf(
                 stderr, "VOXEL VISUAL PASS: GI off/on and occupancy frames captured; startup camera inside volume\n");

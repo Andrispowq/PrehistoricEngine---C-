@@ -156,6 +156,7 @@ namespace Prehistoric {
         Camera *camera = renderer->getCamera();
         std::vector<Light *> lights = renderer->getLights();
 
+        const auto &options = renderer->GetVoxelSettings();
         const auto &shadows = static_cast<VKRenderer *>(renderer)->GetShadows();
         if (!terrain) {
             SetSampledImage("shadowMap", shadows.GetDepth());
@@ -165,10 +166,11 @@ namespace Prehistoric {
             SetSampledImage("reflectionDepth", vk->GetVoxelScreenInput(4));
             SetSampledImage("screenRadiance", vk->GetVoxelScreenInput(3));
             SetSampledImage("voxelIndirect", vk->GetVoxelScreenInput(2));
-            SetUniformi("voxelSettings", vk->voxelHalfResolution ? 2 : 1, 32);
-            SetUniformi("voxelSettings", int(vk->voxelGI), 36);
+            SetUniformi("voxelSettings", options.halfResolution ? 2 : 1, 32);
+            SetUniformi("voxelSettings", int(options.globalIllumination), 36);
             const auto &ao = vk->ambientOcclusion;
-            const bool reuseVisibility = vk->voxelGI && vk->screenSpaceReflections && vk->GetSampleCount() == 1;
+            const bool reuseVisibility = options.globalIllumination && vk->screenSpaceReflections && vk->
+                                         GetSampleCount() == 1;
             SetUniform("voxelSettings", Vector4f(ao.radius, ao.active() ? ao.strength : 0.0f,
                                                float(vk->screenSpaceReflections), float(reuseVisibility)), 48);
             auto buffer = vk->GetVoxelBuffer();
@@ -184,8 +186,8 @@ namespace Prehistoric {
             auto min = vk->voxelCenter - Vector3f(vk->voxelExtent * 0.5f);
             SetUniform("voxelSettings", Vector4f(min, vk->voxelExtent), 0);
             SetUniform("voxelSettings",
-                       Vector4f(buffer ? float(vk->voxelResolution) : 0.0f, vk->voxelStrength,
-                                float(vk->voxelDirectional), float(vk->voxelSunShadows)),
+                       Vector4f(buffer ? float(options.resolution) : 0.0f, options.giStrength,
+                                float(options.directionalMips), float(options.voxelSunShadows)),
                        16);
             SetUniform("shadowParameters", &shadows.GetUniforms(), sizeof(VKShadowPass::Uniforms), 0);
         }
@@ -203,9 +205,9 @@ namespace Prehistoric {
             vkUpdateDescriptorSets(device->getDevice(), 1, &write, 0, nullptr);
             auto minimum = vk->voxelCenter - Vector3f(vk->voxelExtent * 0.5f);
             SetUniform("voxelSettings", Vector4f(minimum, vk->voxelExtent), 0);
-            SetUniform("voxelSettings", Vector4f(buffer ? float(vk->voxelResolution) : 0, vk->voxelStrength,
-                                                 float(vk->voxelDirectional), float(vk->voxelSunShadows)), 16);
-            SetUniformi("voxelSettings", int(vk->voxelGI && renderer->terrainReceivesGI), 36);
+            SetUniform("voxelSettings", Vector4f(buffer ? float(options.resolution) : 0, options.giStrength,
+                                                 float(options.directionalMips), float(options.voxelSunShadows)), 16);
+            SetUniformi("voxelSettings", int(options.globalIllumination && renderer->terrainReceivesGI), 36);
         }
         lights.erase(std::remove_if(lights.begin(), lights.end(), [&](const Light *light) {
             return !light->illuminates() || light == shadows.GetSun();

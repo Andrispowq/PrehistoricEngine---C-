@@ -440,8 +440,17 @@ tighter volume positioned over the area being lit preserves more detail. A camer
 inside the volume does not guarantee that the visible surfaces are inside it.
 Voxel view automatically opens the coverage overlay; F8 can hide it again.
 
-The shared GI shortcuts ignore text entry and Ctrl/Alt/Command combinations, log
-their resulting settings and reset temporal history. Bake timings are the latest
+The shared GI shortcuts ignore text entry and Ctrl/Alt/Command combinations and log
+their resulting settings. Shortcuts, the editor and FPSGame edit the same
+[voxel settings](PrehistoricEngine/src/engine/prehistoric/common/rendering/VoxelSettings.h).
+An accepted change resets temporal history. Reapplying the same values or picking
+an unsupported grid leaves history intact. Enabling a more expensive lighting mode
+can select a smaller grid. Terrain contribution and reception are saved with the
+world. GI and the diagnostic view stay local to the renderer session.
+
+The [CPU tests](tests/unit/rendering/VoxelSettingsTests.cpp) simulate grid limits.
+FPSEditorSmoke checks history around the editor checkbox and FPSGameSmoke toggles
+GI through the game menu across map loads. Bake timings are the latest
 available measurements, not necessarily work performed in the current frame.
 The Vulkan sample now initializes the same ImGui input/overlay path as the editor;
 the overlay starts hidden. This reuses the existing integration, following the
@@ -559,8 +568,8 @@ resource lifetimes, supported geometry, diagnostics, GPU timings and validation.
 Existing worlds leave both effects disabled.
 
 The [native render tests](scripts/native-tests.cmake) are optional and require a desktop, GPU and Vulkan SDK.
-After generating CMake with `premake5 cmake`, run the world suites, driver isolation, Vulkan lifetime and voxel
-scroll checks together.
+After generating CMake with `premake5 cmake`, run the world suites, driver isolation, Vulkan lifetime,
+render controls and voxel scroll checks together.
 
 ```sh
 cmake --preset debug -DPREHISTORIC_DESKTOP_TESTS=ON

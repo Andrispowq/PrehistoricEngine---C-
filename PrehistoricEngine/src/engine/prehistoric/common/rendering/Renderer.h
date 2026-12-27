@@ -2,7 +2,7 @@
 #define RENDERER_H
 
 #include "PresentationFrame.h"
-#include "VoxelCascades.h"
+#include "VoxelSettings.h"
 
 #include "prehistoric/common/rendering/DepthOfField.h"
 #include "prehistoric/common/rendering/Temporal.h"
@@ -85,7 +85,30 @@ namespace Prehistoric {
         uint64_t voxelGeneration = 0, voxelPublishedBytes = 0;
         unsigned voxelScheduled = 0;
         void SetVoxelPreset(int preset);
-        virtual void ConfigureVoxelGrid(int resolution, int passes) = 0;
+
+        const VoxelSettings &GetVoxelSettings() const {
+            return voxelSettings;
+        }
+
+        // Returns true only for an accepted change. Rejected edits preserve history.
+        bool SetVoxelSettings(const VoxelSettings &settings);
+
+        bool SetVoxelGI(bool enabled);
+
+        bool SupportsVoxelGI() const;
+
+        virtual bool SupportsVoxelGrid(const VoxelSettings &settings) const = 0;
+
+        struct VoxelTiming {
+            const char *label;
+            double milliseconds;
+        };
+
+        static constexpr size_t VoxelLightingStages = 6;
+        using VoxelTimings = std::array<VoxelTiming, VoxelLightingStages + 3>;
+
+        virtual VoxelTimings GetVoxelTimings() const = 0;
+
         int voxelPreset = 0;
         int voxelDebugCascade = 0;
         bool voxelCascadeColours = false;
@@ -235,9 +258,9 @@ namespace Prehistoric {
 
         virtual void UpdateEnvironmentLighting() = 0;
 
-        virtual void PrepareVoxelGrid() = 0;
+        VoxelSettings voxelSettings;
 
-        void DisableVoxelGrid(bool &view, bool &illumination, bool &shadows);
+        virtual void PrepareVoxelGrid();
 
         virtual void RenderScene() = 0;
 

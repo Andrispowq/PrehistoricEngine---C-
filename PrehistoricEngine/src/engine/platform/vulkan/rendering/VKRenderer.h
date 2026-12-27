@@ -42,27 +42,21 @@ namespace Prehistoric {
         VKShadowPass &GetShadows() { return *shadows; }
         const VKShadowPass &GetShadows() const { return *shadows; }
 
-        bool UseTemporalEffects() const override { return Renderer::UseTemporalEffects() && !voxelView; }
-
-        bool voxelView = false;
-        bool voxelHalfResolution = true;
-        bool voxelGI = false, voxelDirectional = true, voxelSunShadows = false;
-        void ConfigureVoxelGrid(int resolution, int passes) override {
-            voxelResolution = resolution;
-            voxelBounces = passes;
-            voxelHalfResolution = voxelDirectional = true;
+        bool UseTemporalEffects() const override {
+            return Renderer::UseTemporalEffects() && !voxelSettings.debugView;
         }
-        int voxelResolution = 128, voxelBounces = 4;
+
+        bool SupportsVoxelGrid(const VoxelSettings &settings) const override;
+
+        VoxelTimings GetVoxelTimings() const override;
+
         std::array<double, VKVoxelView::TimingCount> voxelMilliseconds{};
-        float voxelStrength = 1.0f;
 
         VkBuffer GetVoxelBuffer() const;
 
         VkBuffer GetVoxelGeometryBuffer(unsigned cascade = 0) const;
 
         VkDescriptorImageInfo GetVoxelScreenInput(int index) const;
-
-        bool SupportsVoxelResolution(int size) const;
 
         Vector3f voxelCenter{0.0f};
         float voxelExtent = 256.0f;
@@ -120,7 +114,6 @@ namespace Prehistoric {
 
         void UpdateEnvironmentLighting() override;
 
-        void PrepareVoxelGrid() override;
 
         void RenderScene() override;
 

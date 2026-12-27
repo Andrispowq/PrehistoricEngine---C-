@@ -1,5 +1,6 @@
 #include "Prehistoric.h"
 #include "EditorLayer.h"
+#include <imgui_internal.h>
 
 #include <iostream>
 
@@ -9,6 +10,45 @@ class PreviewSmoke final : public EditorLayer
 {
 public:
     using EditorLayer::EditorLayer;
+
+    void ImGUIRender() override {
+        EditorLayer::ImGUIRender();
+        if (frames < 9 || frames > 11) return;
+        auto &renderer = *Application::Get().getEngineLayer()->getRenderingEngine()->getRenderer();
+        if (!renderer.SupportsVoxelGI()) return;
+        const auto &settings = renderer.GetVoxelSettings();
+        const bool before = settings.globalIllumination;
+        const bool terrain = scene->voxeliseTerrain;
+        const bool receives = scene->terrainReceivesGI;
+        ImGui::SetNextWindowSize({440, 500});
+        ImGui::Begin("Voxel settings test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        if (frames == 9) {
+            ImGui::ActivateItem(ImGui::GetID("Voxel GI (G)"));
+        }
+        // Check directly around the widget, before frame submission can reset history.
+        renderer.temporalHistory.frame = 17;
+        DrawVoxelSettings(renderer);
+        ImGui::End();
+        const bool edited = frames == 10;
+        if (settings.globalIllumination != (edited ? !before : before)) {
+            throw std::runtime_error("Editor GI checkbox did not toggle once");
+        }
+        if (renderer.temporalHistory.frame != (edited ? 0 : 17)) {
+            throw std::runtime_error(edited ? "Editor GI edit retained stale history" : "Idle editor reset history");
+        }
+        if (scene->voxeliseTerrain != terrain || scene->terrainReceivesGI != receives) {
+            throw std::runtime_error("Session GI edit changed the scene");
+        }
+        if (frames == 11) {
+            auto unsupported = settings;
+            unsupported.resolution = 1024;
+            if (renderer.SetVoxelSettings(unsupported) || settings.resolution == 1024 || renderer.temporalHistory.frame
+                != 17) {
+                throw std::runtime_error("Rejected grid changed the renderer or temporal history");
+            }
+            std::cout << "Editor GI toggle, idle and rejected grid passed" << std::endl;
+        }
+    }
 
     void Update(float delta) override
     {

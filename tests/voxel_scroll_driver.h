@@ -48,21 +48,13 @@ public:
             renderer->ambientOcclusion.enabled = false;
             renderer->SetVoxelVolume({0, 0, 0}, 32);
             camera->setPosition({0, 0, 0});
-            if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) {
-                vk->voxelGI = true;
-                vk->voxelView = false;
-                vk->voxelResolution = 64;
-                vk->voxelBounces = 3;
-                vk->voxelDirectional = true;
-            }
-            if (auto *gl = dynamic_cast<GLRenderer *>(renderer)) {
-                auto &s = gl->getVoxelPass()->GetSettings();
-                s.globalIllumination = true;
-                s.debugView = false;
-                s.resolutionIndex = 0;
-                s.traceDepth = 3;
-                s.directionalMips = true;
-            }
+            auto settings = renderer->GetVoxelSettings();
+            settings.globalIllumination = true;
+            settings.debugView = false;
+            settings.resolution = 64;
+            settings.traceDepth = 3;
+            settings.directionalMips = true;
+            renderer->SetVoxelSettings(settings);
             auto *manager = core->getAssetManager();
             auto *assets = manager->getAssetManager();
             auto mesh = assets->loadVertexBuffer(std::nullopt, "engine://models/cube.obj").value();
@@ -172,13 +164,12 @@ public:
                 throw std::runtime_error("Four cascade reconfiguration failed");
             renderer->voxelDebugCascade = 3;
             renderer->voxelCascadeColours = true;
-            if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) vk->voxelView = true;
-            if (auto *gl = dynamic_cast<GLRenderer *>(renderer)) gl->getVoxelPass()->GetSettings().debugView = true;
         }
         if (frame == 20) renderer->voxelDebugCascade = 0;
-        if (frame == 21) {
-            if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) vk->voxelView = false;
-            if (auto *gl = dynamic_cast<GLRenderer *>(renderer)) gl->getVoxelPass()->GetSettings().debugView = false;
+        if (frame == 19 || frame == 21) {
+            auto settings = renderer->GetVoxelSettings();
+            settings.debugView = frame == 19;
+            renderer->SetVoxelSettings(settings);
         }
         if (frame == 23) {
             std::fprintf(

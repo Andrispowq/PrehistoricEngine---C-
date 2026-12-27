@@ -6,6 +6,7 @@
 namespace Prehistoric {
     class Texture;
     class Renderer;
+    class Scene;
     class VKImGui;
 
     class ImGuiLayer : public Layer {
@@ -24,7 +25,13 @@ namespace Prehistoric {
 
         void Draw();
 
-        static void DrawVoxelCascades(Renderer &renderer, unsigned nearResolution);
+        static void DrawVoxelFollow(Renderer &renderer, Scene *scene);
+
+        static void DrawVoxelVolume(Renderer &renderer, const char *centerLabel, const char *widthLabel);
+
+        static void DrawVoxelPreset(Renderer &renderer);
+
+        static void DrawVoxelCascades(Renderer &renderer);
 
         void DrawImage(Texture *texture, float width, float height);
 
@@ -33,6 +40,8 @@ namespace Prehistoric {
         void SetDarkThemeColors();
 
     private:
+        void DrawRenderingControls(Renderer &renderer, Scene *scene);
+
         bool showRenderingControls = false;
         std::unique_ptr<VKImGui> vulkan;
     };

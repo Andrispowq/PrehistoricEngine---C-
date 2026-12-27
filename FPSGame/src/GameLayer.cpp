@@ -1,7 +1,6 @@
 #include "GameLayer.h"
 #include "prehistoric/core/ImGUI/PhysicsOverlay.h"
-#include "platform/opengl/rendering/GLRenderer.h"
-#include "platform/vulkan/rendering/VKRenderer.h"
+#include "prehistoric/core/ImGUI/ImGUILayer.h"
 #include "prehistoric/application/Application.h"
 #include "prehistoric/core/node/movement/ScriptableCamera.h"
 
@@ -79,7 +78,7 @@ namespace FPS
         {
             try
             {
-                PracticeSession::CheckResources(dynamic_cast<VKRenderer*>(Rendering().getRenderer()) != nullptr);
+                PracticeSession::CheckResources();
                 Load(pending);
                 Switch(Screen::Playing);
             }
@@ -137,20 +136,6 @@ namespace FPS
         draw->AddText({origin.x + 14, origin.y + 12}, IM_COL32_WHITE, status.c_str());
     }
 
-    bool* GameLayer::VoxelGISetting()
-    {
-        // The renderer owns this setting across scene loads and the G shortcut.
-        auto* renderer = Rendering().getRenderer();
-        if (auto* vk = dynamic_cast<VKRenderer*>(renderer))
-            return vk->voxelGI || vk->SupportsVoxelResolution(64) ? &vk->voxelGI : nullptr;
-        if (auto* gl = dynamic_cast<GLRenderer*>(renderer))
-        {
-            auto* pass = gl->getVoxelPass();
-            if (pass && pass->IsSupported()) return &pass->GetSettings().globalIllumination;
-        }
-        return nullptr;
-    }
-
     void GameLayer::ImGUIRender()
     {
         if (screen == Screen::Playing)
@@ -189,16 +174,13 @@ namespace FPS
             ImGui::SliderFloat("Sensitivity", &sensitivity, 0.0005f, 0.006f, "%.4f");
             if (ImGui::SliderFloat("FOV", &fov, 55, 100, "%.0f"))
                 Rendering().getCamera()->SetProjection(fov, view->Size.x, view->Size.y);
-            if (auto* enabled = VoxelGISetting())
-            {
-                if (ImGui::Checkbox("Enable VXGI", enabled))
-                    Rendering().getRenderer()->ResetTemporalHistory();
+            auto *renderer = Rendering().getRenderer();
+            if (renderer->SupportsVoxelGI()) {
+                bool enabled = renderer->GetVoxelSettings().globalIllumination;
+                if (ImGui::Checkbox("Enable VXGI", &enabled)) renderer->SetVoxelGI(enabled);
             }
             else ImGui::TextDisabled("VXGI unavailable on this device");
-            auto* renderer = Rendering().getRenderer();
-            int preset = renderer->voxelPreset;
-            if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, 4))
-                renderer->SetVoxelPreset(preset);
+            ImGuiLayer::DrawVoxelPreset(*renderer);
             ImGui::Checkbox("Physics overlay (F3)", &showPhysics);
             ImGui::Checkbox("Impact diagnostics", &diagnostics);
             ImGui::SliderFloat("Motion", &practice->motion, 0, 1);

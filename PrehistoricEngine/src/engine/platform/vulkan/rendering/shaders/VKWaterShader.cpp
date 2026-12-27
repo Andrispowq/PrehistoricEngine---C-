@@ -51,8 +51,9 @@ namespace Prehistoric {
         vkUpdateDescriptorSets(device->getDevice(), 1, &write, 0, nullptr);
         auto minimum = renderer->voxelCenter - Vector3f(renderer->voxelExtent * 0.5f);
         SetUniform("waterVoxelSettings", Vector4f(minimum, renderer->voxelExtent), 0);
-        SetUniform("waterVoxelSettings", Vector4f(buffer ? float(renderer->voxelResolution) : 0,
-                                                  renderer->voxelStrength, float(renderer->voxelGI), 0), 16);
+        const auto &options = renderer->GetVoxelSettings();
+        SetUniform("waterVoxelSettings", Vector4f(buffer ? float(options.resolution) : 0,
+                                                  options.giStrength, float(options.globalIllumination), 0), 16);
         auto *camera = scene->getCamera();
         SetUniform("camera", camera->getViewMatrix(), 0);
         SetUniform("camera", camera->getProjectionMatrix(), 64);

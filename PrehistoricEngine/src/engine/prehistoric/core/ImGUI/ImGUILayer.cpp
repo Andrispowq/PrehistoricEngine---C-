@@ -2,7 +2,8 @@
 #include "prehistoric/core/resources/EngineResources.h"
 #include "ImGUILayer.h"
 #include "prehistoric/core/scene/Scene.h"
-#include "platform/vulkan/rendering/VKRenderer.h"
+#include "platform/vulkan/rendering/command/VKCommandBuffer.h"
+#include "platform/vulkan/texture/VKTexture.h"
 
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -13,15 +14,38 @@
 #include "platform/vulkan/framework/context/VKContext.h"
 #include "platform/vulkan/rendering/VKImGui.h"
 #include "platform/opengl/texture/GLTexture.h"
-#include "platform/opengl/rendering/GLRenderer.h"
+#include "prehistoric/common/rendering/Renderer.h"
 
 namespace Prehistoric {
-    void ImGuiLayer::DrawVoxelCascades(Renderer &renderer, unsigned nearResolution) {
+    void ImGuiLayer::DrawVoxelFollow(Renderer &renderer, Scene *scene) {
+        if (ImGui::Checkbox("Follow camera (snapped)", &renderer.voxelFollowCamera)) renderer.ResetTemporalHistory();
+        if (ImGui::Checkbox("Terrain receives GI", &renderer.terrainReceivesGI)) {
+            if (scene) scene->terrainReceivesGI = renderer.terrainReceivesGI;
+            renderer.ResetTemporalHistory();
+        }
+    }
+
+    void ImGuiLayer::DrawVoxelVolume(Renderer &renderer, const char *centerLabel, const char *widthLabel) {
+        auto bounds = renderer.GetVoxelVolume();
+        bool changed = ImGui::DragFloat3(centerLabel, &bounds.x, 1.0f);
+        if (changed) renderer.voxelFollowCamera = false;
+        changed |= ImGui::DragFloat(widthLabel, &bounds.w, 1.0f, 1.0f, 100000.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        if (changed) renderer.SetVoxelVolume({bounds.x, bounds.y, bounds.z}, bounds.w);
+    }
+
+    void ImGuiLayer::DrawVoxelPreset(Renderer &renderer) {
         int preset = renderer.voxelPreset;
-        if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, 4))
+        if (ImGui::Combo("GI preset", &preset, Renderer::voxelPresets, int(std::size(Renderer::voxelPresets)))) {
             renderer.SetVoxelPreset(preset);
-        if (ImGui::Checkbox("Stagger distant GI", &renderer.voxelIncremental) |
-            ImGui::Checkbox("Cascade texture filtering", &renderer.voxelHardwareFilter)) {
+        }
+    }
+
+    void ImGuiLayer::DrawVoxelCascades(Renderer &renderer) {
+        DrawVoxelPreset(renderer);
+        const unsigned nearResolution = unsigned(renderer.GetVoxelSettings().resolution);
+        bool changed = ImGui::Checkbox("Stagger distant GI", &renderer.voxelIncremental);
+        changed |= ImGui::Checkbox("Cascade texture filtering", &renderer.voxelHardwareFilter);
+        if (changed) {
             ++renderer.voxelGeneration;
             renderer.ResetTemporalHistory();
         }
@@ -113,135 +137,104 @@ namespace Prehistoric {
 
         auto *core = Application::Get().getEngineLayer();
         auto *renderer = core->getRenderingEngine()->getRenderer();
-        auto *vk = dynamic_cast<VKRenderer *>(renderer);
-        auto *gl = dynamic_cast<GLRenderer *>(renderer);
-        auto *pass = gl ? gl->getVoxelPass() : nullptr;
-        const bool supported = vk || (pass && pass->IsSupported());
         const auto &io = ImGui::GetIO();
         const bool shortcuts = !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
-        if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_F8, false)) showRenderingControls = !showRenderingControls;
-        if (!supported) return;
+        const auto pressed = [shortcuts](ImGuiKey key) { return shortcuts && ImGui::IsKeyPressed(key, false); };
+        if (pressed(ImGuiKey_F8)) showRenderingControls = !showRenderingControls;
+        const auto &settings = renderer->GetVoxelSettings();
+        auto edit = settings;
+        if (pressed(ImGuiKey_G)) edit.globalIllumination = !edit.globalIllumination;
+        const bool toggleView = pressed(ImGuiKey_V);
+        if (toggleView) edit.debugView = !edit.debugView;
+        if (pressed(ImGuiKey_H)) edit.halfResolution = !edit.halfResolution;
+        if (pressed(ImGuiKey_M)) edit.directionalMips = !edit.directionalMips;
+        if (pressed(ImGuiKey_J)) edit.voxelSunShadows = !edit.voxelSunShadows;
+        edit.traceDepth += int(pressed(ImGuiKey_RightBracket)) - int(pressed(ImGuiKey_LeftBracket));
+        const bool cycle = pressed(ImGuiKey_B);
+        const bool terrain = pressed(ImGuiKey_T);
+        const bool place = pressed(ImGuiKey_C);
+        if (!showRenderingControls && !terrain && !place && !cycle && edit == settings) return;
+        if (!renderer->SupportsVoxelGI()) return;
 
-        auto *settings = pass ? &pass->GetSettings() : nullptr;
-        auto &gi = vk ? vk->voxelGI : settings->globalIllumination;
-        auto &view = vk ? vk->voxelView : settings->debugView;
-        auto &half = vk ? vk->voxelHalfResolution : settings->halfResolution;
-        auto &directional = vk ? vk->voxelDirectional : settings->directionalMips;
-        auto &shadows = vk ? vk->voxelSunShadows : settings->voxelSunShadows;
-        auto &bounces = vk ? vk->voxelBounces : settings->traceDepth;
-        bool changed = false;
-        auto toggle = [&](ImGuiKey key, bool &value) {
-            if (shortcuts && ImGui::IsKeyPressed(key, false)) {
-                value = !value;
-                changed = true;
-            }
-        };
-        toggle(ImGuiKey_G, gi);
-        toggle(ImGuiKey_V, view);
-        toggle(ImGuiKey_T, renderer->voxeliseTerrain);
-        toggle(ImGuiKey_H, half);
-        toggle(ImGuiKey_M, directional);
-        toggle(ImGuiKey_J, shadows);
-        if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_C, false)) {
-            renderer->voxelFollowCamera = false;
-            renderer->FrameVoxelVolume();
-            changed = true;
+        if (cycle) {
+            edit.resolution = edit.NextResolution([&](const VoxelSettings &grid) {
+                return renderer->SupportsVoxelGrid(grid);
+            });
         }
-        if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_V, false) && view)
-            showRenderingControls = true;
-        if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_B, false)) {
-            if (vk)
-                vk->voxelResolution = vk->SupportsVoxelResolution(vk->voxelResolution * 2)
-                                          ? vk->voxelResolution * 2
-                                          : 64;
-            else {
-                const int count = static_cast<int>(std::size(GLVoxelRendererPass::Resolutions));
-                for (int step = 1; step <= count; ++step) {
-                    const int index = (settings->resolutionIndex + step) % count;
-                    if (!pass->SupportsVoxelResolution(VoxelResolutions[index])) continue;
-                    settings->resolutionIndex = index;
-                    break;
-                }
-            }
-            changed = true;
-        }
-        if (shortcuts) {
-            int delta = int(ImGui::IsKeyPressed(ImGuiKey_RightBracket, false)) -
-                        int(ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false));
-            const int next = std::clamp(bounces + delta, 1, GLVoxelRendererPass::MaxTraceDepth);
-            changed |= next != bounces;
-            bounces = next;
-        }
-        const int resolution = vk ? vk->voxelResolution : GLVoxelRendererPass::Resolutions[settings->resolutionIndex];
-        if (changed) {
+        const bool changed = renderer->SetVoxelSettings(edit);
+        if (changed && toggleView && settings.debugView) showRenderingControls = true;
+        if (terrain) {
+            renderer->voxeliseTerrain = !renderer->voxeliseTerrain;
             if (auto *scene = core->getScene()) scene->voxeliseTerrain = renderer->voxeliseTerrain;
             renderer->ResetTemporalHistory();
+        }
+        if (place) {
+            renderer->voxelFollowCamera = false;
+            renderer->FrameVoxelVolume();
+        }
+        if (changed || terrain || place) {
             PR_LOG_MESSAGE("Rendering: GI=%d terrain=%d view=%d grid=%d half=%d directional=%d shadows=%d depth=%d\n",
-                           gi, renderer->voxeliseTerrain, view, resolution, half, directional, shadows, bounces);
+                           settings.globalIllumination, renderer->voxeliseTerrain, settings.debugView,
+                           settings.resolution,
+                           settings.halfResolution, settings.directionalMips, settings.voxelSunShadows,
+                           settings.traceDepth);
         }
-        if (showRenderingControls) {
-            ImGui::SetNextWindowBgAlpha(0.9f);
-            ImGui::SetNextWindowSizeConstraints(ImVec2(350, 100),
-                                                ImVec2(800, ImGui::GetMainViewport()->WorkSize.y - 40));
-            if (ImGui::Begin("Rendering comparison (F8)", &showRenderingControls, ImGuiWindowFlags_AlwaysAutoResize)) {
-                ImGui::Text("%d FPS | %.2f ms/frame", Application::Get().getLastFPS(),
-                            Application::Get().getFrameTime());
-                ImGui::Text("G GI: %s | T Terrain voxels: %s", gi ? "on" : "off",
-                            renderer->voxeliseTerrain ? "on" : "off");
-                ImGui::Text("V Voxel view: %s | B Grid: %d cubed", view ? "on" : "off", resolution);
-                ImGui::Text("H Half resolution: %s | M Directional mips: %s", half ? "on" : "off",
-                            directional ? "on" : "off");
-                ImGui::Text("J Voxel shadows: %s | [ / ] Trace depth: %d", shadows ? "on" : "off", bounces);
-                ImGui::TextUnformatted("E Wireframe | K Bloom");
-                if (ImGui::Checkbox("Follow camera (snapped)", &renderer->voxelFollowCamera))
-                    renderer->
-                            ResetTemporalHistory();
-                if (ImGui::Checkbox("Terrain receives GI", &renderer->terrainReceivesGI)) {
-                    if (auto *scene = core->getScene()) scene->terrainReceivesGI = renderer->terrainReceivesGI;
-                    renderer->ResetTemporalHistory();
-                }
-                const char *modes[] = {"Reused", "Scrolled", "Full rebuild"};
-                ImGui::Text("Geometry: %s | Revoxelised cells: %llu", modes[renderer->voxelUpdate.mode],
-                            static_cast<unsigned long long>(renderer->voxelUpdate.dirtyCells));
-                ImGui::TextUnformatted("Coverage changes refresh lighting across the volume.");
-                DrawVoxelCascades(*renderer, unsigned(resolution));
-                auto bounds = renderer->GetVoxelVolume();
-                ImGui::TextUnformatted("C Place voxel volume around the current view");
-                bool boundsChanged = ImGui::DragFloat3("Volume centre", &bounds.x, 1.0f);
-                if (boundsChanged) renderer->voxelFollowCamera = false;
-                boundsChanged |= ImGui::DragFloat("Volume width", &bounds.w, 1.0f, 1.0f, 100000.0f,
-                                                  "%.1f", ImGuiSliderFlags_AlwaysClamp);
-                if (boundsChanged) renderer->SetVoxelVolume({bounds.x, bounds.y, bounds.z}, bounds.w);
-                ImGui::Text("Voxel size: %.3f world units", bounds.w / resolution);
-                if (!renderer->IsCameraInsideVoxelVolume())
-                    ImGui::TextWrapped(
-                        "Camera outside voxel volume: nearby surfaces may receive no GI. Press C to reposition it.");
-                if (!renderer->voxeliseTerrain)
-                    ImGui::TextWrapped(
-                        "Terrain is excluded from voxel coverage. Press T to include it. Water is always excluded.");
-                if (view) {
-                    ImGui::TextWrapped(
-                        "V shows occupied cells only. Empty space has a dark background; press V again for shaded GI comparisons.");
-                    ImGui::TextWrapped(
-                        "Distant terrain can be outside the volume even when the camera is inside. Increase width or reposition the centre to cover it.");
-                }
-                ImGui::Separator();
-                ImGui::TextUnformatted("Latest available GPU measurements (ms)");
-                const char *labels[] = {
-                    "Near geometry / occluders", "Near injection", "All cascade bounces / copies", "Near initial mips",
-                    "Cone tracing",
-                    "Shading / composite", vk ? "Receiver shading" : "Screen reflections",
-                    "Cascade texture upload", "Cascade update (includes bounces)"
-                };
-                for (unsigned i = 0; i < std::size(labels); ++i) {
-                    const double ms = vk
-                                          ? vk->voxelMilliseconds[i]
-                                          : pass->GetGpuMilliseconds(static_cast<GLVoxelRendererPass::GpuStage>(i));
-                    if (ms >= 0) ImGui::Text("%s: %.3f", labels[i], ms);
-                }
+        if (showRenderingControls) DrawRenderingControls(*renderer, core->getScene());
+    }
+
+    void ImGuiLayer::DrawRenderingControls(Renderer &renderer, Scene *scene) {
+        const auto &settings = renderer.GetVoxelSettings();
+        ImGui::SetNextWindowBgAlpha(0.9f);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(350, 100),
+                                            ImVec2(800, ImGui::GetMainViewport()->WorkSize.y - 40));
+        if (ImGui::Begin("Rendering comparison (F8)", &showRenderingControls, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("%d FPS | %.2f ms/frame", Application::Get().getLastFPS(),
+                        Application::Get().getFrameTime());
+            ImGui::Text("G GI: %s | T Terrain voxels: %s", settings.globalIllumination ? "on" : "off",
+                        renderer.voxeliseTerrain ? "on" : "off");
+            ImGui::Text("V Voxel view: %s | B Grid: %d cubed", settings.debugView ? "on" : "off", settings.resolution);
+            ImGui::Text("H Half resolution: %s | M Directional mips: %s", settings.halfResolution ? "on" : "off",
+                        settings.directionalMips ? "on" : "off");
+            ImGui::Text("J Voxel shadows: %s | [ / ] Trace depth: %d",
+                        settings.voxelSunShadows ? "on" : "off", settings.traceDepth);
+            ImGui::TextUnformatted("E Wireframe | K Bloom");
+            DrawVoxelFollow(renderer, scene);
+            const char *modes[] = {"Reused", "Scrolled", "Full rebuild"};
+            ImGui::Text("Geometry: %s | Revoxelised cells: %llu", modes[renderer.voxelUpdate.mode],
+                        static_cast<unsigned long long>(renderer.voxelUpdate.dirtyCells));
+            ImGui::TextUnformatted("Coverage changes refresh lighting across the volume.");
+            DrawVoxelCascades(renderer);
+            ImGui::TextUnformatted("C Place voxel volume around the current view");
+            DrawVoxelVolume(renderer, "Volume centre", "Volume width");
+            ImGui::Text("Voxel size: %.3f world units", renderer.GetVoxelVolume().w / settings.resolution);
+            if (!renderer.IsCameraInsideVoxelVolume()) {
+                ImGui::TextWrapped(
+                    "Camera outside voxel volume: nearby surfaces may receive no GI. Press C to reposition it.");
             }
-            ImGui::End();
+            if (!renderer.voxeliseTerrain) {
+                ImGui::TextWrapped(
+                    "Terrain is excluded from voxel coverage. Press T to include it. Water is always excluded.");
+            }
+            if (settings.debugView) {
+                ImGui::TextWrapped(
+                    "V shows occupied cells only. Empty space has a dark background; press V again for shaded GI comparisons.");
+                ImGui::TextWrapped(
+                    "Distant terrain can be outside the volume even when the camera is inside. Increase width or reposition the centre to cover it.");
+            }
+            ImGui::Separator();
+            ImGui::TextUnformatted("Latest available GPU measurements (ms)");
+            const auto timings = renderer.GetVoxelTimings();
+            const char *labels[] = {
+                "Near geometry / occluders", "Near injection", "All cascade bounces / copies", "Near initial mips",
+                "Cone tracing", "Shading / composite"
+            };
+            static_assert(std::size(labels) == Renderer::VoxelLightingStages);
+            for (size_t i = 0; i < timings.size(); ++i) {
+                const char *label = i < std::size(labels) ? labels[i] : timings[i].label;
+                if (timings[i].milliseconds >= 0) ImGui::Text("%s: %.3f", label, timings[i].milliseconds);
+            }
         }
+        ImGui::End();
     }
 
     void ImGuiLayer::End() {

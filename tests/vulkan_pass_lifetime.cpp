@@ -67,11 +67,13 @@ namespace {
         const PresentationInstance instance(Matrix4f::Identity(), Vector4f(1.f), Vector4f(0.f));
         renderer.presentation.effects.assign(2, instance);
         renderer.presentation.foreground.assign(3, instance);
-        renderer.voxelGI = renderer.voxelDirectional = true;
         renderer.voxelIncremental = renderer.voxelHardwareFilter = false;
-        renderer.voxelResolution = 64;
-        renderer.voxelBounces = 2;
         renderer.voxelCascadeCount = 2;
+        auto settings = renderer.GetVoxelSettings();
+        settings.globalIllumination = settings.directionalMips = true;
+        settings.resolution = 64;
+        settings.traceDepth = 2;
+        renderer.SetVoxelSettings(settings);
         draws.clear();
         app.PushOverlay(new SingleFrame());
         app.Run();

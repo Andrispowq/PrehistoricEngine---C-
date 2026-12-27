@@ -201,7 +201,7 @@ namespace Prehistoric {
     }
 
     GLVoxelRendererPass::GLVoxelRendererPass(Renderer *renderer)
-        : RenderStage(renderer), cache(std::make_unique<BakeCache>()) {
+        : RenderStage(renderer), cache(std::make_unique<BakeCache>()), settings(renderer->GetVoxelSettings()) {
     }
 
     GLVoxelRendererPass::~GLVoxelRendererPass() {
@@ -472,12 +472,12 @@ namespace Prehistoric {
 
         const Vector3f up = std::abs(direction.y) > 0.9999f ? Vector3f(0, 0, 1) : Vector3f(0, 1, 0);
         const Vector3f lightUp = direction.cross(up).normalise().cross(direction).normalise();
-        const float radius = settings.extent * CubeDiagonal * 0.5f;
+        const float radius = volumeWidth * CubeDiagonal * 0.5f;
         // Include casters on the light-facing side of the cube.
         const auto projection = Matrix4f::OrthographicProjection(-radius, radius, -radius, radius,
-                                                                 -(radius + settings.extent), radius);
+                                                                 -(radius + volumeWidth), radius);
         const auto lightSpace = projection * Matrix4f::View(direction, lightUp)
-                                * Matrix4f::Translation(settings.center * -1.0f);
+                                * Matrix4f::Translation(volumeCenter * -1.0f);
 
         const bool depthTest = glIsEnabled(GL_DEPTH_TEST);
         GLboolean depthWrite;
@@ -504,7 +504,8 @@ namespace Prehistoric {
         return lightSpace;
     }
 
-    bool GLVoxelRendererPass::SupportsVoxelResolution(int edge) const {
+    bool GLVoxelRendererPass::SupportsVoxelGrid(const VoxelSettings &candidate) const {
+        const int edge = candidate.resolution;
         const auto snapshotBytes = VoxelSnapshotBytes(edge, renderer->voxelCascadeCount);
         if (!IsSupported() || !VoxelOffsetsFit(snapshotBytes)) return false;
         constexpr uint64_t MiB = 1024 * 1024;
@@ -526,11 +527,11 @@ namespace Prehistoric {
         const auto cells = VoxelCells(edge);
         const uint64_t mipCells = VoxelPyramid(edge);
         uint64_t bytes = 4 * mipCells + 12 * cells; // Colour/occlusion hierarchy.
-        if (settings.globalIllumination) {
+        if (candidate.globalIllumination) {
             bytes += 8 * mipCells;
-            if (settings.traceDepth > 1) bytes += 8 * mipCells;
-            if (settings.traceDepth > 2) bytes += 8 * mipCells;
-            if (settings.directionalMips) bytes += 6 * 8 * (mipCells - cells);
+            if (candidate.traceDepth > 1) bytes += 8 * mipCells;
+            if (candidate.traceDepth > 2) bytes += 8 * mipCells;
+            if (candidate.directionalMips) bytes += 6 * 8 * (mipCells - cells);
         }
         // Conservatively budget each far grid with all bounce and directional chains.
         const auto far = VoxelCascadeCount(renderer->voxelCascadeCount) - 1;
@@ -541,14 +542,14 @@ namespace Prehistoric {
         if (maxBlock <= 0) return false;
         const VoxelLimits limits{std::min(uint64_t(maxBlock), uint64_t(PTRDIFF_MAX)), voxelBudget, INT32_MAX};
         // glGetTextureImage takes a signed GLsizei, including for PBO transfers.
-        return limits.Fits(snapshotBytes, bytes, cells * (settings.globalIllumination ? 8 : 4));
+        return limits.Fits(snapshotBytes, bytes, cells * (candidate.globalIllumination ? 8 : 4));
     }
 
     void GLVoxelRendererPass::BindOccluders(const GLShader &shader, uint32_t textureUnit) const {
         if (IsSupported()) glBindTextureUnit(textureUnit, usesOccluders ? debugVolume : 0);
         shader.SetUniformi("voxelOccluders", textureUnit);
-        shader.SetUniform("voxelOcclusionMin", settings.center - Vector3f(settings.extent * 0.5f));
-        shader.SetUniformf("voxelOcclusionExtent", settings.extent);
+        shader.SetUniform("voxelOcclusionMin", volumeCenter - Vector3f(volumeWidth * 0.5f));
+        shader.SetUniformf("voxelOcclusionExtent", volumeWidth);
     }
 
     void GLVoxelRendererPass::BindWaterLighting(const GLShader &shader) const {
@@ -558,7 +559,7 @@ namespace Prehistoric {
             glBindTextureUnit(1, active ? radianceVolume : 0);
         }
         shader.SetUniform("waterVoxelBounds",
-                          Vector4f(settings.center - Vector3f(settings.extent * 0.5f), settings.extent));
+                          Vector4f(volumeCenter - Vector3f(volumeWidth * 0.5f), volumeWidth));
         shader.SetUniform("waterVoxelOptions",
                           Vector4f(active ? float(resolution) : 0, settings.giStrength, float(active), 0));
     }
@@ -568,19 +569,17 @@ namespace Prehistoric {
         for (auto &timer: cache->timings) timer.Collect();
         cache->diffuseCompositeTiming.Collect();
         if (!settings.directionalMips) ReleaseDirectionalMips();
-        if (!IsSupported() || (!settings.debugView && !settings.globalIllumination && !settings.voxelSunShadows)
-            || !Initialise())
-            return;
+        if (!IsSupported() || !settings.Active() || !Initialise()) return;
 
-        SetResolution(Resolutions[settings.resolutionIndex]);
+        SetResolution(settings.resolution);
         ScopedGpuTimer updateTimer(cache->Timer(GpuStage::CascadeUpdate), true);
 
         VoxelCascadeSnapshot snapshot;
-        const auto center = renderer->voxelFollowCamera ? renderer->getCamera()->getPosition() : settings.center;
+        const auto center = renderer->voxelFollowCamera ? renderer->getCamera()->getPosition() : volumeCenter;
         const auto bytes = MakeVoxelCascades(snapshot, resolution, renderer->voxelCascadeCount,
-                                             {center.x, center.y, center.z}, settings.extent, settings.directionalMips);
-        const auto minimum = settings.center - Vector3f(settings.extent / 2);
-        snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, settings.extent};
+                                             {center.x, center.y, center.z}, volumeWidth, settings.directionalMips);
+        const auto minimum = volumeCenter - Vector3f(volumeWidth / 2);
+        snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, volumeWidth};
         const bool gi = settings.globalIllumination && !settings.debugView;
         schedule.Begin(snapshot, renderer->voxelIncremental && gi && !settings.voxelSunShadows,
                        renderer->voxelGeneration, gi ? settings.traceDepth : 0);
@@ -593,10 +592,9 @@ namespace Prehistoric {
             if (i && !farCascades[i - 1]) farCascades[i - 1] = std::make_unique < GLVoxelRendererPass > (renderer);
             auto &pass = i ? *farCascades[i - 1] : *this;
             if (i) {
-                pass.settings = settings;
                 const auto &b = snapshot.bounds[i];
-                pass.settings.center = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
-                pass.settings.extent = b[3];
+                pass.volumeCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
+                pass.volumeWidth = b[3];
                 pass.Initialise();
                 pass.SetResolution(64);
                 for (auto &timer: pass.cache->timings) timer.Collect();
@@ -655,8 +653,8 @@ namespace Prehistoric {
         glBindImageTexture(1, radianceVolume, 0, GL_TRUE, 0, GL_READ_WRITE, GL_RGBA16F);
         glBindImageTexture(2, last ? 0 : bounceVolumes[0], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA16F);
         bounceShader->Bind(nullptr);
-        bounceShader->SetUniform("voxelOcclusionMin", settings.center - Vector3f(settings.extent / 2));
-        bounceShader->SetUniformf("voxelOcclusionExtent", settings.extent);
+        bounceShader->SetUniform("voxelOcclusionMin", volumeCenter - Vector3f(volumeWidth / 2));
+        bounceShader->SetUniformf("voxelOcclusionExtent", volumeWidth);
         static_cast<GLRenderer *>(renderer)->getEnvironmentLighting().getEnvironmentMap()->Bind(5);
         bounceShader->SetUniformi("useEnvironment", bounce == 1);
         bounceShader->SetUniformi("writeNext", !last);
@@ -706,15 +704,15 @@ namespace Prehistoric {
     void GLVoxelRendererPass::RenderVolume(bool debugView) {
         if (!debugView) lightingChanged = false;
         const auto lighting = debugView ? LightingState{} : CaptureSun(*renderer);
-        const int traceDepth = debugView ? 1 : std::clamp(settings.traceDepth, 1, MaxTraceDepth);
+        const int traceDepth = debugView ? 1 : std::clamp(settings.traceDepth, 1, VoxelSettings::MaxTraceDepth);
         BakeInputs inputs{
-            settings.center, settings.extent, traceDepth,
+            volumeCenter, volumeWidth, traceDepth,
             !debugView && UsesVoxelSunShadows(), !debugView && settings.directionalMips,
             !debugView ? static_cast<GLRenderer *>(renderer)->getEnvironmentLighting().getEnvironmentMap()->getID() : 0,
             CaptureBatches(renderer->getModels3D(), CaptureMode::Radiance, true), {}
         };
-        const auto minimum = settings.center - Vector3f(settings.extent * 0.5f);
-        inputs.terrains = CollectTerrainVoxels(*renderer, {minimum.x, minimum.y, minimum.z, settings.extent},
+        const auto minimum = volumeCenter - Vector3f(volumeWidth * 0.5f);
+        inputs.terrains = CollectTerrainVoxels(*renderer, {minimum.x, minimum.y, minimum.z, volumeWidth},
                                                unsigned(resolution), true);
         if (!debugView && lighting.source && !inputs.voxelSunShadows)
             inputs.transparentCasters = CaptureBatches(renderer->getModelsTransparency(), CaptureMode::ShadowCasters);
@@ -739,7 +737,7 @@ namespace Prehistoric {
                                                  previous->center.x, previous->center.y, previous->center.z,
                                                  previous->extent
                                              },
-                                             {settings.center.x, settings.center.y, settings.center.z, settings.extent},
+                                             {volumeCenter.x, volumeCenter.y, volumeCenter.z, volumeWidth},
                                              unsigned(resolution));
             }
             GetPackedVolume(debugVolume, true);
@@ -781,7 +779,7 @@ namespace Prehistoric {
             auto *shader = static_cast<GLVoxelisationShader *>(voxelisationShader.pointer);
             shader->Bind(nullptr);
             shader->SetUniform("volumeMin", minimum);
-            shader->SetUniformf("volumeExtent", settings.extent);
+            shader->SetUniformf("volumeExtent", volumeWidth);
             shader->SetUniformi("incremental", scroll.incremental);
             shader->SetUniformi("gridResolution", resolution);
             shader->SetUniform("scrollDelta",
@@ -796,7 +794,8 @@ namespace Prehistoric {
                         for (const auto *object: objects) {
                             if (renderer->voxelIncremental && !static_cast<MeshVertexBuffer*>(buffer)->IntersectsVolume(
                                     i, object->getParent()->getWorldTransform().getTransformationMatrix(),
-                                    minimum, settings.extent)) continue;
+                                    minimum, volumeWidth))
+                                continue;
                             shader->SetSurface(
                                 GLVoxelisationShader::GetSurface(object->ResolveSubmeshMaterial(model, i, material),
                                                                  true));
@@ -956,16 +955,16 @@ namespace Prehistoric {
         compositeShader->Bind(nullptr);
         compositeShader->SetUniformi("debugView", settings.debugView);
         compositeShader->SetUniformi("terrainReceivesGI", renderer->terrainReceivesGI);
-        compositeShader->SetUniform("volumeMin", settings.center - Vector3f(settings.extent * 0.5f));
-        compositeShader->SetUniformf("volumeExtent", settings.extent);
+        compositeShader->SetUniform("volumeMin", volumeCenter - Vector3f(volumeWidth * 0.5f));
+        compositeShader->SetUniformf("volumeExtent", volumeWidth);
         if (settings.debugView) {
             const Camera *camera = renderer->getCamera();
             compositeShader->SetUniform("inverseViewProjection",
                                         (camera->getProjectionMatrix() * camera->getViewMatrix()).Invert());
             const int selected = std::clamp(renderer->voxelDebugCascade, 0, int(schedule.published.meta[0]) - 1);
             const auto &pass = selected ? *farCascades[selected - 1] : *this;
-            compositeShader->SetUniform("volumeMin", pass.settings.center - Vector3f(pass.settings.extent / 2));
-            compositeShader->SetUniformf("volumeExtent", pass.settings.extent);
+            compositeShader->SetUniform("volumeMin", pass.volumeCenter - Vector3f(pass.volumeWidth / 2));
+            compositeShader->SetUniformf("volumeExtent", pass.volumeWidth);
             compositeShader->SetUniformi("debugCascadeColour", renderer->voxelCascadeColours ? selected + 1 : 0);
             glBindTextureUnit(4, pass.debugVolume);
             glBindImageTexture(0, outputId, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
@@ -1019,10 +1018,10 @@ namespace Prehistoric {
             environment.getBRDFMap()->Bind(15);
             filterShader->SetUniformf("maxReflectionLOD", __EnvironmentMapConfig.prefilterLevels - 1.0f);
             filterShader->SetUniformf("giStrength", settings.giStrength);
-            filterShader->SetUniformf("voxelSize", settings.extent / resolution);
+            filterShader->SetUniformf("voxelSize", volumeWidth / resolution);
             filterShader->SetUniformi("traceStride", stride);
-            filterShader->SetUniform("volumeMin", settings.center - Vector3f(settings.extent * 0.5f));
-            filterShader->SetUniformf("volumeExtent", settings.extent);
+            filterShader->SetUniform("volumeMin", volumeCenter - Vector3f(volumeWidth * 0.5f));
+            filterShader->SetUniformf("volumeExtent", volumeWidth);
             glBindTextureUnit(0, indirectImage);
             glBindImageTexture(0, outputId, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F);
             {

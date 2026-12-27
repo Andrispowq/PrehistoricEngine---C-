@@ -48,10 +48,7 @@ public:
             originalView = camera->getViewMatrix();
             originalPosition = camera->getPosition();
             if (std::getenv("PREHISTORIC_TEMPORAL_NO_GI")) {
-                if (auto *vk = dynamic_cast<VKRenderer *>(renderer))
-                    vk->voxelGI = false;
-                if (auto *gl = dynamic_cast<GLRenderer *>(renderer))
-                    gl->getVoxelPass()->GetSettings().globalIllumination = false;
+                renderer->SetVoxelGI(false);
             }
             renderer->temporal.motionBlur = renderer->temporal.antialiasing = true;
             if (const char *debug = std::getenv("PREHISTORIC_TEMPORAL_DEBUG"))

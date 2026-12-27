@@ -47,22 +47,16 @@ namespace Prehistoric {
 
         void RequestEnvironmentBake() override;
 
-        void ConfigureVoxelGrid(int resolution, int passes) override {
-            auto& settings = voxelPass->GetSettings();
-            settings.resolutionIndex = resolution == 64 ? 0 : 1;
-            settings.traceDepth = passes;
-            settings.halfResolution = settings.directionalMips = true;
-        }
+        bool SupportsVoxelGrid(const VoxelSettings &settings) const override;
+
+        VoxelTimings GetVoxelTimings() const override;
 
         Vector4f GetVoxelVolume() const override {
-            const auto &settings = voxelPass->GetSettings();
-            return Vector4f(settings.center, settings.extent);
+            return voxelPass->GetVolume();
         }
 
         void SetVoxelVolume(const Vector3f &center, float width, bool resetHistory = true) override {
-            auto &settings = voxelPass->GetSettings();
-            settings.center = center;
-            settings.extent = std::max(1.0f, width);
+            voxelPass->SetVolume(center, width);
             if (resetHistory) ResetTemporalHistory();
         }
 
@@ -79,7 +73,7 @@ namespace Prehistoric {
         unsigned GetSampleCount() const override;
 
         bool UseTemporalEffects() const override {
-            return Renderer::UseTemporalEffects() && !(voxelPass->IsReady() && voxelPass->GetSettings().debugView);
+            return Renderer::UseTemporalEffects() && !(voxelPass->IsReady() && voxelSettings.debugView);
         }
 
         void RegisterWater(Water *water) { waters.push_back(water); }

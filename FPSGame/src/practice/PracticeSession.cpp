@@ -1,4 +1,5 @@
 #include "PracticeSession.h"
+#include "prehistoric/application/Application.h"
 #include "prehistoric/core/engines/RenderingEngine.h"
 #include "prehistoric/core/scene/Scene.h"
 #include "prehistoric/core/resources/EngineResources.h"
@@ -66,13 +67,13 @@ namespace FPS
 
     // Presentation pipelines are created lazily, after the loading screen has gone away.
     // Resolve their files while the map picker or editor can still report a missing package.
-    void PracticeSession::CheckResources(bool vulkan)
-    {
+    void PracticeSession::CheckResources() {
         try
         {
             for (const std::string stage : {"instance.vert", "model.frag", "effect.frag"})
             {
-                if (vulkan) EngineResourcePath("shaders/vulkan/presentation/" + stage + ".spv");
+                if (__FrameworkConfig.api == Vulkan)
+                    EngineResourcePath("shaders/vulkan/presentation/" + stage + ".spv");
                 else
                 {
                     EngineResourcePath("shaders/opengl/presentation/" + stage);

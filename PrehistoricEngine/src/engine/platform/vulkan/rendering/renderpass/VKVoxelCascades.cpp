@@ -22,10 +22,11 @@ namespace Prehistoric {
     }
 
     void VKVoxelCascades::Ensure(VKRenderer &renderer) {
+        const auto &options = renderer.GetVoxelSettings();
         const auto center = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : renderer.voxelCenter;
-        const auto bytes = MakeVoxelCascades(snapshot, renderer.voxelResolution, renderer.voxelCascadeCount,
+        const auto bytes = MakeVoxelCascades(snapshot, options.resolution, renderer.voxelCascadeCount,
                                              {center.x, center.y, center.z}, renderer.voxelExtent,
-                                             renderer.voxelDirectional);
+                                             options.directionalMips);
         // Near bounds retain manual positioning and the existing scroll cache contract.
         auto minimum = renderer.voxelCenter - Vector3f(renderer.voxelExtent / 2);
         snapshot.bounds[0] = {minimum.x, minimum.y, minimum.z, renderer.voxelExtent};
@@ -37,12 +38,12 @@ namespace Prehistoric {
                                                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         }
-        schedule.Begin(snapshot, renderer.voxelIncremental && renderer.voxelGI && !renderer.voxelSunShadows,
-                       renderer.voxelGeneration, renderer.voxelGI ? renderer.voxelBounces : 0);
+        schedule.Begin(snapshot, renderer.voxelIncremental && options.globalIllumination && !options.voxelSunShadows,
+                       renderer.voxelGeneration, options.globalIllumination ? options.traceDepth : 0);
         renderer.voxelScheduled = schedule.selected;
         renderer.voxelPublishedBytes = 0;
         renderer.voxelCascadeBytes = bytes;
-        owner.Voxels(renderer.voxelResolution, true);
+        owner.Voxels(options.resolution, true);
         for (unsigned i = 1; i < MaxVoxelCascades; ++i) {
             if (i < snapshot.meta[0] && !farGrids[i - 1]) {
                 farGrids[i - 1] = std::make_unique<VKVoxelView>(device, owner, owner.OutputPass(), 64, true);
@@ -56,7 +57,7 @@ namespace Prehistoric {
                 renderer.voxelCascadeBytes += VKVoxelView::GridBytes(64, true);
             }
         }
-        renderer.voxelCascadeBytes += VKVoxelView::GridBytes(renderer.voxelResolution, true);
+        renderer.voxelCascadeBytes += VKVoxelView::GridBytes(options.resolution, true);
     }
 
     VKVoxelView &VKVoxelCascades::Grid(VKVoxelView &nearGrid, unsigned index) {
@@ -71,6 +72,7 @@ namespace Prehistoric {
 
     void VKVoxelCascades::Publish(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid,
                                   unsigned work, unsigned geometry, bool light) {
+        const auto &options = renderer.GetVoxelSettings();
         // Previous-frame feedback must read the old world bounds until every dispatch has finished.
         Barrier(cmd, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         vkCmdUpdateBuffer(cmd, buffer->getBuffer(), 0, sizeof(snapshot), &snapshot);
@@ -79,7 +81,7 @@ namespace Prehistoric {
             auto &pass = Grid(nearGrid, i);
             const auto &grid = snapshot.grids[i];
             const auto pyramid = VoxelPyramid(grid[0]);
-            const auto lightBytes = renderer.voxelDirectional ? VoxelFilterBytes(grid[0]) : 8 * pyramid;
+            const auto lightBytes = options.directionalMips ? VoxelFilterBytes(grid[0]) : 8 * pyramid;
             Barrier(cmd, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
             VkBufferCopy regions[] = {
                 {0, VkDeviceSize(grid[1]) * 4, pyramid * 4},
@@ -96,6 +98,7 @@ namespace Prehistoric {
     }
 
     unsigned VKVoxelCascades::Update(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid) {
+        const auto &options = renderer.GetVoxelSettings();
         // VKVoxelView reads the active bounds from the renderer. Restore them even if a bake fails.
         struct SavedBounds {
             VKRenderer &renderer;
@@ -129,21 +132,21 @@ namespace Prehistoric {
         }
         const unsigned work = schedule.Work(changed);
         if (work) {
-            const bool feedback = schedule.warm && renderer.voxelBounces > 1;
+            const bool feedback = schedule.warm && options.traceDepth > 1;
             if (!schedule.warm) Publish(cmd, renderer, nearGrid, work, changed, false);
-            for (unsigned i = 0; renderer.voxelGI && i < snapshot.meta[0]; ++i) {
+            for (unsigned i = 0; options.globalIllumination && i < snapshot.meta[0]; ++i) {
                 if (!(work & (1u << i))) continue;
                 auto &pass = Grid(nearGrid, i);
                 selectBounds(i);
                 pass.InvalidateLighting();
                 pass.Prepare(cmd, renderer, true, true);
             }
-            if (!feedback && renderer.voxelGI) {
+            if (!feedback && options.globalIllumination) {
                 Publish(cmd, renderer, nearGrid, work, schedule.warm ? changed : 0, true);
             }
             nearGrid.Mark(cmd, VKVoxelView::Bounces, false);
-            const int rounds = feedback ? 2 : renderer.voxelBounces;
-            for (int bounce = 1; renderer.voxelGI && bounce < rounds; ++bounce) {
+            const int rounds = feedback ? 2 : options.traceDepth;
+            for (int bounce = 1; options.globalIllumination && bounce < rounds; ++bounce) {
                 for (unsigned i = 0; i < snapshot.meta[0]; ++i) {
                     if (!(work & (1u << i))) continue;
                     auto &pass = Grid(nearGrid, i);
@@ -157,6 +160,7 @@ namespace Prehistoric {
     }
 
     bool VKVoxelCascades::Record(VkCommandBuffer cmd, VKRenderer &renderer, VKVoxelView &nearGrid) {
+        const auto &options = renderer.GetVoxelSettings();
         nearGrid.StartTimings(cmd, renderer);
         nearGrid.Mark(cmd, VKVoxelView::CascadeUpdate, false);
         const unsigned work = Update(cmd, renderer, nearGrid);
@@ -168,12 +172,12 @@ namespace Prehistoric {
         for (unsigned index = 1; index < count; ++index) {
             sources[index] = Grid(nearGrid, index).Buffer();
         }
-        const bool filter = renderer.voxelGI && renderer.voxelHardwareFilter && renderer.voxelResolution <= 128;
+        const bool filter = options.globalIllumination && renderer.voxelHardwareFilter && options.resolution <= 128;
         const bool filteredTrace = nearGrid.FilterCascades(cmd, filter, work, count, sources);
         renderer.voxelFilterActive = filteredTrace;
         nearGrid.Mark(cmd, VKVoxelView::FilterUpload, true);
         if (nearGrid.textures) {
-            renderer.voxelCascadeBytes += VoxelFilterBytes(renderer.voxelResolution) + (count - 1) *
+            renderer.voxelCascadeBytes += VoxelFilterBytes(options.resolution) + (count - 1) *
                     VoxelFilterBytes(64);
         }
         Barrier(cmd, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);

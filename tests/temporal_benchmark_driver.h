@@ -1,8 +1,6 @@
 #pragma once
 // Scratch application only: no lifecycle mutations during measured phases.
 #include "prehistoric/application/Application.h"
-#include "platform/vulkan/rendering/VKRenderer.h"
-#include "platform/opengl/rendering/GLRenderer.h"
 #include <chrono>
 #include <cstdio>
 
@@ -36,9 +34,7 @@ public:
         if (frame == 0) {
             originalPosition = camera->getPosition();
             if (std::getenv("PREHISTORIC_TEMPORAL_NO_GI")) {
-                if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) vk->voxelGI = false;
-                if (auto *gl = dynamic_cast<GLRenderer *>(renderer))
-                    gl->getVoxelPass()->GetSettings().globalIllumination = false;
+                renderer->SetVoxelGI(false);
             }
         }
         if (local == 0) {

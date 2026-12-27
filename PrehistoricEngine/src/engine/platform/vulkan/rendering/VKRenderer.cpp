@@ -25,6 +25,8 @@
 namespace Prehistoric {
     VKRenderer::VKRenderer(Window *window, Camera *camera, AssembledAssetManager *manager)
         : Renderer(window, camera, manager), commandPool(nullptr), renderpass(nullptr) {
+        voxelSettings.halfResolution = voxelSettings.directionalMips = true;
+        voxelSettings.traceDepth = 4;
         voxelMilliseconds.fill(-1);
         VKContext *context = (VKContext *) window->getContext();
         VKSwapchain *swapchain = (VKSwapchain *) window->getSwapchain();
@@ -180,8 +182,7 @@ namespace Prehistoric {
             PR_PROFILE("Submitting");
             window->Render(getDrawCommandBuffer());
             auto* gpu = static_cast<VKDevice*>(window->getContext()->getDevices());
-            if (gpu->CountsVoxelVisibility() && !voxelView)
-            {
+            if (gpu->CountsVoxelVisibility() && !voxelSettings.debugView) {
                 vkQueueWaitIdle(gpu->getGraphicsQueue().getQueue());
                 for (const auto& entry : frameDescriptors)
                     if (auto* pbr = dynamic_cast<VKPBRShader*>(entry.first)) pbr->ReportVisibilityCounts();
@@ -193,7 +194,8 @@ namespace Prehistoric {
         ClearFrameSubmissions();
     }
 
-    bool VKRenderer::SupportsVoxelResolution(int size) const {
+    bool VKRenderer::SupportsVoxelGrid(const VoxelSettings &settings) const {
+        const int size = settings.resolution;
         const auto snapshot = VoxelSnapshotBytes(size, voxelCascadeCount);
         if (!VoxelOffsetsFit(snapshot)) return false;
         auto *gpu = static_cast<VKDevice *>(window->getContext()->getDevices());
@@ -215,44 +217,50 @@ namespace Prehistoric {
         return grid <= limits.storageRange && limits.Fits(snapshot, working);
     }
 
-    void VKRenderer::PrepareVoxelGrid() {
-        if (voxelView || voxelGI || voxelSunShadows) {
-            const int index = SelectVoxelResolutionIndex(voxelResolution, [this](int size) {
-                return SupportsVoxelResolution(size);
-            });
-            if (index < 0) {
-                DisableVoxelGrid(voxelView, voxelGI, voxelSunShadows);
-                return;
+    Renderer::VoxelTimings VKRenderer::GetVoxelTimings() const {
+        return {
+            {
+                {"Geometry bake", voxelMilliseconds[VKVoxelView::Geometry]},
+                {"Occlusion and injection", voxelMilliseconds[VKVoxelView::Injection]},
+                {"Bounce propagation", voxelMilliseconds[VKVoxelView::Bounces]},
+                {"Final radiance mips", voxelMilliseconds[VKVoxelView::Mips]},
+                {"Cone tracing", voxelMilliseconds[VKVoxelView::Trace]},
+                {"Main shading and GI composite", voxelMilliseconds[VKVoxelView::Shading]},
+                {"Receiver shading", voxelMilliseconds[VKVoxelView::Receivers]},
+                {"Cascade texture upload", voxelMilliseconds[VKVoxelView::FilterUpload]},
+                {"Cascade update (includes bounces)", voxelMilliseconds[VKVoxelView::CascadeUpdate]}
             }
-            voxelResolution = VoxelResolutions[index];
-        }
-        UpdateVoxelFollow(unsigned(voxelResolution));
+        };
     }
 
     VkDescriptorImageInfo VKRenderer::GetVoxelScreenInput(int index) const {
-        return (index >= 3
-                    ? screenSpaceReflections
-                    : voxelGI || (index < 2 && (ambientOcclusion.active() || screenSpaceReflections)))
-                   ? renderpass->VoxelScreenInput(index, voxelHalfResolution)
+        const bool receivers = index < 2 && (ambientOcclusion.active() || screenSpaceReflections);
+        const bool available = index >= 3 ? screenSpaceReflections : voxelSettings.globalIllumination || receivers;
+        return available
+                   ? renderpass->VoxelScreenInput(index, voxelSettings.halfResolution)
                    : environmentLighting->getBRDF();
     }
 
     VkBuffer VKRenderer::GetVoxelGeometryBuffer(unsigned cascade) const {
-        if (cascade >= MaxVoxelCascades || !SupportsVoxelResolution(voxelResolution)) return VK_NULL_HANDLE;
-        if (cascade == 0) return renderpass->Voxels(voxelResolution, true).Buffer();
+        if (cascade >= MaxVoxelCascades || !SupportsVoxelGrid(voxelSettings)) return VK_NULL_HANDLE;
+        if (cascade == 0) return renderpass->Voxels(voxelSettings.resolution, true).Buffer();
         return cascade < voxelCascadeCount ? renderpass->FarVoxelBuffer(cascade) : VK_NULL_HANDLE;
     }
 
     VkBuffer VKRenderer::GetVoxelBuffer() const {
-        return voxelGI || voxelSunShadows ? renderpass->CascadeBuffer() : VK_NULL_HANDLE;
+        return voxelSettings.globalIllumination || voxelSettings.voxelSunShadows
+                   ? renderpass->CascadeBuffer()
+                   : VK_NULL_HANDLE;
     }
 
     void VKRenderer::RenderScene() {
-        if (voxelView) {
+        if (voxelSettings.debugView) {
             getDrawCommandBuffer()->BindBuffer();
             return;
         }
-        if (voxelGI || voxelSunShadows) renderpass->EnsureVoxelCascades(*this);
+        const bool gi = voxelSettings.globalIllumination;
+        const bool cascades = gi || voxelSettings.voxelSunShadows;
+        if (cascades) renderpass->EnsureVoxelCascades(*this);
         renderpass->RetainWaterTargets(waters);
         for (auto *water: waters) {
             renderpass->GetWaterTargets(water);
@@ -264,8 +272,8 @@ namespace Prehistoric {
         }
         const auto extent = static_cast<VKSwapchain *>(window->getSwapchain())->getSwapchainExtent();
         shadows->Prepare(*this, float(extent.width) / extent.height);
-        const bool needReceivers = voxelGI || ambientOcclusion.active() || screenSpaceReflections;
-        if (needReceivers) renderpass->PrepareVoxelScreen(voxelGI, screenSpaceReflections);
+        const bool needReceivers = gi || ambientOcclusion.active() || screenSpaceReflections;
+        if (needReceivers) renderpass->PrepareVoxelScreen(gi, screenSpaceReflections);
         PrepareDescriptors();
         ProcessDraws(nullptr);
 
@@ -273,18 +281,17 @@ namespace Prehistoric {
         uint32_t index = swapchain->getAquiredImageIndex();
         VKCommandBuffer *buffer = commandPool->getCommandBuffer(index);
         buffer->BindBuffer();
-        if (voxelGI || voxelSunShadows)
-            renderpass->PrepareVoxelCascades(buffer->getCommandBuffer(), *this);
+        if (cascades) renderpass->PrepareVoxelCascades(buffer->getCommandBuffer(), *this);
         shadows->Record(*this, buffer);
+        auto *timers = gi ? &renderpass->Voxels(voxelSettings.resolution, true) : nullptr;
         if (needReceivers) {
-            auto* timers = voxelGI ? &renderpass->Voxels(voxelResolution, true) : nullptr;
             if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, false);
             renderpass->BeginVoxelReceivers(buffer, screenSpaceReflections);
             ProcessDraws(buffer, nullptr, screenSpaceReflections ? VKMeshPass::LitReceiver : VKMeshPass::Receiver);
             vkCmdEndRenderPass(buffer->getCommandBuffer());
             if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Receivers, true);
             if (screenSpaceReflections) renderpass->BoundReflectionDepth(buffer, *this);
-            if (voxelGI) renderpass->TraceVoxelScreen(buffer, *this);
+            if (gi) renderpass->TraceVoxelScreen(buffer, *this);
         }
         for (auto *water: waters) {
             ProceduralConfigScope scope(water);
@@ -316,11 +323,10 @@ namespace Prehistoric {
                 vkCmdEndRenderPass(buffer->getCommandBuffer());
             }
         }
-        if (voxelGI)
-            renderpass->Voxels(voxelResolution, true).Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, false);
+        if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, false);
         // The entire opaque list must have taken part in the lit receiver pass, in the same order.
-        const bool replay = voxelGI && screenSpaceReflections && !isWireframeMode() &&
-            renderpass->CanLoadReceiverDepth() && !models_3d.empty() &&
+        const bool replay = gi && screenSpaceReflections && !isWireframeMode() &&
+                            renderpass->CanLoadReceiverDepth() && !models_3d.empty() &&
             std::all_of(models_3d.begin(), models_3d.end(), [](const auto& batch)
             {
                 return static_cast<VKGraphicsPipeline*>(batch.first)->HasVoxelReceiver();
@@ -333,8 +339,7 @@ namespace Prehistoric {
                          atmosphere, environmentPreviewLod);
         ProcessDraws(buffer, nullptr, replay ? VKMeshPass::Visible : VKMeshPass::Scene);
         renderpass->DrawPresentation(buffer->getCommandBuffer(), *this, false);
-        if (voxelGI)
-            renderpass->Voxels(voxelResolution, true).Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, true);
+        if (timers) timers->Mark(buffer->getCommandBuffer(), VKVoxelView::Shading, true);
     }
 
     void VKRenderer::RenderHDR() {

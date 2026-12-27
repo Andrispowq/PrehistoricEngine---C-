@@ -31,9 +31,7 @@ public:
         auto *core = app.getEngineLayer();
         auto *renderer = core->getRenderingEngine()->getRenderer();
         if (!renderer->CanRenderFrame()) return;
-        if (auto *vk = dynamic_cast<VKRenderer *>(renderer)) vk->voxelGI = false;
-        if (auto *gl = dynamic_cast<GLRenderer *>(renderer))
-            gl->getVoxelPass()->GetSettings().globalIllumination = false;
+        renderer->SetVoxelGI(false);
         if (__FrameworkConfig.api == Vulkan)
             vkDeviceWaitIdle(static_cast<VKDevice *>(renderer->getWindow()->getContext()->getDevices())->getDevice());
         else glFinish();

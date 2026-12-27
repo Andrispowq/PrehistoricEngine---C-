@@ -473,7 +473,8 @@ namespace Prehistoric {
         uniforms.voxelBounds[1] = min.y;
         uniforms.voxelBounds[2] = min.z;
         uniforms.voxelBounds[3] = renderer.voxelExtent;
-        uniforms.voxelOptions[0] = renderer.voxelSunShadows ? renderer.voxelResolution : 0;
+        const auto &options = renderer.GetVoxelSettings();
+        uniforms.voxelOptions[0] = options.voxelSunShadows ? options.resolution : 0;
         frame.media->MapMemory();
         frame.media->Store(&uniforms);
         frame.media->UnmapMemory();
@@ -731,7 +732,8 @@ namespace Prehistoric {
             pipeline =
                     CreateFullscreenPipeline("vulkan/postProcessing/hdr_VS.spv", shader, traceLayout, bloomPass);
         }
-        bool half = renderer.voxelHalfResolution;
+        const auto &options = renderer.GetVoxelSettings();
+        bool half = options.halfResolution;
         const auto extent = swapchain->getSwapchainExtent();
         const int stride = half ? 2 : 1;
         VkExtent2D size{(extent.width + half) / stride, (extent.height + half) / stride};
@@ -754,7 +756,7 @@ namespace Prehistoric {
             int options[4];
         } params{
             {min.x, min.y, min.z, renderer.voxelExtent},
-            {renderer.voxelResolution, int(renderer.voxelDirectional), stride, 0}
+            {options.resolution, int(options.directionalMips), stride, 0}
         };
         vkCmdPushConstants(cmd, traceLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(params), &params);
         vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -791,13 +793,14 @@ namespace Prehistoric {
         const auto command = commandBuffer->getCommandBuffer();
         const auto extent = swapchain->getSwapchainExtent();
         const auto framebuffer = presentFramebuffers[swapchain->getAquiredImageIndex()];
-        if (renderer.voxelView) {
+        const auto &options = renderer.GetVoxelSettings();
+        if (options.debugView) {
             const VkRenderPass pass = OutputPass();
             const auto center = renderer.voxelCenter;
             const float width = renderer.voxelExtent;
             VoxelCascadeSnapshot snapshot;
             const auto eye = renderer.voxelFollowCamera ? renderer.getCamera()->getPosition() : center;
-            MakeVoxelCascades(snapshot, renderer.voxelResolution, renderer.voxelCascadeCount,
+            MakeVoxelCascades(snapshot, options.resolution, renderer.voxelCascadeCount,
                               {eye.x, eye.y, eye.z}, width, false);
             const int selected = std::clamp(renderer.voxelDebugCascade, 0, int(snapshot.meta[0]) - 1);
             if (selected) {
@@ -805,7 +808,7 @@ namespace Prehistoric {
                 renderer.voxelCenter = Vector3f(b[0], b[1], b[2]) + Vector3f(b[3] / 2);
                 renderer.voxelExtent = b[3];
             }
-            Voxels(selected ? 64 : renderer.voxelResolution, false)
+            Voxels(selected ? 64 : options.resolution, false)
                     .Render(command, renderer, pass, editorOutput ? editorFramebuffer : framebuffer, extent);
             renderer.voxelCascadeUpdates[selected] = renderer.voxelUpdate;
             renderer.voxelCenter = center;
